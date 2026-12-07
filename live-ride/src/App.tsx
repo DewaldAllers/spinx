@@ -91,7 +91,7 @@ function Header({ code }: { code?: string }) {
 async function openClass(instructor: string, title: string, mode: Mode) {
   const session = await api.createRoom(instructor, title, mode)
   localStorage.setItem('host:' + session.room.code, session.hostId)
-  localStorage.setItem('last-host-class', session.room.code)
+  if (mode === 'motion') localStorage.setItem('last-host-class', session.room.code)
   return session
 }
 
@@ -104,7 +104,7 @@ function Home() {
     if (!code || !localStorage.getItem('host:' + code)) return
     let active = true
     api.getRoom(code).then(({ room }) => {
-      if (active && !room.endedAt) setResumeCode(code)
+      if (active && !room.endedAt && room.mode === 'motion') setResumeCode(code)
     }).catch(() => {})
     return () => { active = false }
   }, [])
@@ -114,7 +114,6 @@ function Home() {
     setDemoError('')
     try {
       const { room, hostId } = await openClass('Studio coach', 'Sunset Circuit', 'demo')
-      setResumeCode(room.code)
       await api.command(room.code, hostId, 'addDemo')
       location.hash = route('host', room.code)
     } catch (failure) {
@@ -141,7 +140,7 @@ function Home() {
     </div>
     <div className="home-tools">
       {resumeCode && <a className="secondary" href={route('host', resumeCode)}>Resume class {resumeCode}</a>}
-      <button className="demo-link" onClick={launchDemo} disabled={startingDemo}>{startingDemo ? 'Opening studio…' : 'Try a class with demo riders'}</button>
+      <button className="demo-link" onClick={launchDemo} disabled={startingDemo}>{startingDemo ? 'Opening demo…' : 'Start a demo class'}</button>
     </div>
     {demoError && <p role="alert" className="error">{demoError}</p>}
   </main>
@@ -150,7 +149,6 @@ function Home() {
 function CreateRoom() {
   const [name, setName] = useState('')
   const [title, setTitle] = useState('Studio Ride')
-  const [mode, setMode] = useState<Mode>('demo')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -160,7 +158,7 @@ function CreateRoom() {
     setBusy(true)
     setError('')
     try {
-      const { room } = await openClass(name.trim(), title.trim(), mode)
+      const { room } = await openClass(name.trim(), title.trim(), 'motion')
       location.hash = route('host', room.code)
     } catch (failure) {
       setError((failure as Error).message)
@@ -173,11 +171,7 @@ function CreateRoom() {
       <p className="eyebrow">INSTRUCTOR</p><h2>Host a class</h2>
       <label>Instructor name<input required value={name} onChange={event => setName(event.target.value)} maxLength={30} /></label>
       <label>Class name<input required value={title} onChange={event => setTitle(event.target.value)} maxLength={50} /></label>
-      <label>Cadence source<select value={mode} onChange={event => setMode(event.target.value as Mode)}>
-        <option value="demo">Demo · simulated cadence</option>
-        <option value="motion">Phone motion · experimental</option>
-      </select></label>
-      <p className="muted">{mode === 'demo' ? 'Try the games with simulated riders or invite people to join and set their demo RPM.' : 'Riders must open the HTTPS link and mount their phones securely on the handlebars.'}</p>
+      <p className="muted">Riders use phone motion for live cadence. Ask them to mount their phones securely and enable motion after joining.</p>
       {error && <div className="error" role="alert">{error}</div>}
       <button className="primary wide" disabled={busy}>{busy ? 'Creating…' : 'Create class'}</button>
     </form>
