@@ -33,6 +33,15 @@ export type Race = TimedActivity & {
 export type DefenseDifficulty = 'easy' | 'medium' | 'hard'
 export type CommandValue = string | number | { duration: number; difficulty?: DefenseDifficulty; includeInstructor?: boolean }
 
+export type RelayRunner = { id: string; name: string }
+export type RelayRound = TimedActivity & {
+  teams: { id: TeamId; runners: RelayRunner[]; metres: number; rpm: number }[]
+  alternate: RelayRunner | null
+  leg: number
+  legEndsAt: number
+  winner: TeamId | 'tie' | null
+}
+
 export type DefenseRound = TimedActivity & {
   difficulty?: DefenseDifficulty
   wave: number
@@ -63,6 +72,7 @@ export type Room = {
   instructorCadence?: { rpm: number | null; live?: boolean } | null
   instructorInGame?: boolean
   race: Race | null
+  relay?: RelayRound | null
   defense?: DefenseRound | null
   defenseDifficulties?: DefenseDifficulty[]
   reaction: { emoji: string; at: number; name?: string } | null

@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { randomInt, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { advanceDefense, createDefense, defenseDifficulties, defenseIsActive, publicDefense } from './defense.js'
+import { advanceRelay, createRelay, publicRelay, relayDurations, relayHasRider, relayIsActive } from './relay.js'
 
 const app = express()
 app.use(express.json({ limit: '4kb' }))
@@ -55,14 +56,18 @@ function publicRoom(room, now = Date.now()) {
     ? { rpm: instructor.signal === 'waiting' ? heldCadence(instructor, now) ?? null : instructor.rpm, live: instructor.signal !== 'waiting' }
     : null
   const instructorInGame = !endedAt && ((race?.status !== 'finished' && !!race?.instructorTeam) ||
-    defenseIsActive(room.defense) && room.defense.riderIds.has(instructor.id))
-  return { code, title, hostName, mode, riders, riderLimit, instructorCadence, instructorInGame, race, defense: publicDefense(room.defense), defenseDifficulties, reaction, comments, endedAt, serverNow: now }
+    defenseIsActive(room.defense) && room.defense.riderIds.has(instructor.id) ||
+    relayIsActive(room.relay) && relayHasRider(room.relay, instructor.id))
+  return { code, title, hostName, mode, riders, riderLimit, instructorCadence, instructorInGame, race,
+    defense: publicDefense(room.defense), defenseDifficulties, relay: publicRelay(room, now, sampleLifetime),
+    reaction, comments, endedAt, serverNow: now }
 }
 
 function occupiesRiderSlot(room, rider, now) {
   return now - rider.lastSeen < presenceLifetime ||
     (room.race && room.race.status !== 'finished' && !!rider.team) ||
-    (defenseIsActive(room.defense) && room.defense.riderIds.has(rider.id))
+    (defenseIsActive(room.defense) && room.defense.riderIds.has(rider.id)) ||
+    (relayIsActive(room.relay) && relayHasRider(room.relay, rider.id))
 }
 
 function freeRiderSlots(room, now) {
@@ -112,7 +117,8 @@ function updateDemoCadence(room, now) {
   for (const rider of room.riders.values()) {
     if (!rider.demo) continue
     const phase = now / 2300 + Number(rider.name.split(' ').at(-1))
-    const inGame = (racing && rider.team) || (defenseIsActive(room.defense) && room.defense.riderIds.has(rider.id))
+    const inGame = (racing && rider.team) || (defenseIsActive(room.defense) && room.defense.riderIds.has(rider.id)) ||
+      (relayIsActive(room.relay) && relayHasRider(room.relay, rider.id))
     rider.rpm = inGame
       ? Math.round(125 + 25 * Math.sin(phase))
       : Math.round(85 + 15 * Math.sin(phase) + randomInt(-5, 6))
@@ -127,11 +133,15 @@ function gameRoster(room, now, includeInstructor) {
   return roster
 }
 
-function startRace(room, roster, duration, now) {
+function shuffle(roster) {
   for (let i = roster.length - 1; i > 0; i--) {
     const j = randomInt(i + 1)
     ;[roster[i], roster[j]] = [roster[j], roster[i]]
   }
+}
+
+function startRace(room, roster, duration, now) {
+  shuffle(roster)
   const lastTeams = room.lastTeams
   if (lastTeams?.size === roster.length && roster.every(rider => lastTeams.has(rider.id))) {
     const same = roster.filter((rider, index) => lastTeams.get(rider.id) === index % 2).length
@@ -196,7 +206,7 @@ app.post('/api/rooms', (req, res) => {
   }
   const hostId = randomUUID()
   const room = { code: newCode(), title, hostName, hostId, mode, riders: new Map(), race: null, reaction: null, comments: [], endedAt: null }
-  room.instructor = { id: 'instructor', rpm: 0, lastSample: 0, signal: 'off', team: null, revolutions: 0 }
+  room.instructor = { id: 'instructor', name: hostName, rpm: 0, lastSample: 0, signal: 'off', team: null, revolutions: 0 }
   rooms.set(room.code, room)
   res.status(201).json({ room: publicRoom(room), hostId })
 })
@@ -234,11 +244,14 @@ app.post('/api/rooms/:code/command', (req, res) => {
   const now = Date.now()
   updateRace(room, now)
   advanceDefense(room, now, sampleLifetime)
+  advanceRelay(room, now, sampleLifetime)
   const inProgress = room.race && room.race.status !== 'finished'
   const defending = defenseIsActive(room.defense)
+  const relaying = relayIsActive(room.relay)
+  const gameActive = inProgress || defending || relaying
   switch (command) {
     case 'startRace': {
-      if (inProgress || defending) return res.status(409).json({ error: 'A game is already in progress.' })
+      if (gameActive) return res.status(409).json({ error: 'A game is already in progress.' })
       const { duration, includeInstructor } = typeof value === 'number' ? { duration: value } : value ?? {}
       if (![30, 60, 120].includes(duration)) return res.status(400).json({ error: 'Choose a race duration.' })
       const roster = gameRoster(room, now, includeInstructor === true)
@@ -254,7 +267,7 @@ app.post('/api/rooms/:code/command', (req, res) => {
       } else if (inProgress) updateRace(room, now, true)
       break
     case 'startDefense': {
-      if (inProgress || defending) return res.status(409).json({ error: 'A game is already in progress.' })
+      if (gameActive) return res.status(409).json({ error: 'A game is already in progress.' })
       const { duration, difficulty, includeInstructor } = typeof value === 'number' ? { duration: value, difficulty: 'medium' } : value ?? {}
       if (![30, 60, 120].includes(duration)) return res.status(400).json({ error: 'Choose a round duration.' })
       if (!defenseDifficulties.includes(difficulty)) return res.status(400).json({ error: 'Choose Easy, Medium, or Hard.' })
@@ -268,11 +281,28 @@ app.post('/api/rooms/:code/command', (req, res) => {
       if (room.defense?.status === 'countdown') room.defense = null
       else if (defending) advanceDefense(room, now, sampleLifetime, true)
       break
+    case 'startRelay': {
+      if (gameActive) return res.status(409).json({ error: 'A game is already in progress.' })
+      const { duration, includeInstructor } = value ?? {}
+      if (!relayDurations.includes(duration)) return res.status(400).json({ error: 'Choose a sprint duration.' })
+      const roster = gameRoster(room, now, includeInstructor === true)
+      if (roster.length < 4) return res.status(409).json({ error: 'A relay needs at least four participants.' })
+      shuffle(roster)
+      room.relay = createRelay(roster, duration, now, room.lastRelayAlternate, room.instructor.id)
+      if (room.relay.alternate) room.lastRelayAlternate = room.relay.alternate.id
+      break
+    }
+    case 'stopRelay':
+      if (room.relay?.status === 'countdown') room.relay = null
+      else if (relaying) advanceRelay(room, now, sampleLifetime, true)
+      break
     case 'endClass':
       if (room.race?.status === 'countdown') room.race = room.previousRace
       else if (inProgress) updateRace(room, now, true)
       if (room.defense?.status === 'countdown') room.defense = null
       else if (defending) advanceDefense(room, now, sampleLifetime, true)
+      if (room.relay?.status === 'countdown') room.relay = null
+      else if (relaying) advanceRelay(room, now, sampleLifetime, true)
       room.endedAt = now
       room.reaction = null
       break
@@ -281,7 +311,7 @@ app.post('/api/rooms/:code/command', (req, res) => {
       room.reaction = { emoji: value, at: now }
       break
     case 'addDemo':
-      if (room.mode !== 'demo' || inProgress || defending) {
+      if (room.mode !== 'demo' || gameActive) {
         return res.status(409).json({ error: 'Demo riders can only be added between games in a demo room.' })
       }
       for (let index = 1; index <= riderLimit && freeRiderSlots(room, now); index++) {
@@ -292,7 +322,7 @@ app.post('/api/rooms/:code/command', (req, res) => {
     default:
       return res.status(400).json({ error: 'Unknown instructor action.' })
   }
-  if (['startRace', 'stopRace', 'startDefense', 'stopDefense', 'addDemo'].includes(command)) updateDemoCadence(room, now)
+  if (['startRace', 'stopRace', 'startDefense', 'stopDefense', 'startRelay', 'stopRelay', 'addDemo'].includes(command)) updateDemoCadence(room, now)
   broadcast(room)
   res.json({ ok: true })
 })
@@ -329,6 +359,7 @@ app.post('/api/rooms/:code/telemetry', (req, res) => {
     ? 'demo' : motionStates.includes(signal) ? signal : 'off'
   updateRace(room, now)
   advanceDefense(room, now, sampleLifetime)
+  advanceRelay(room, now, sampleLifetime)
   if (instructor) {
     recordCadence(room.instructor, state, rpm, now)
     return res.json({ ok: true })
@@ -395,6 +426,7 @@ setInterval(() => {
     }
     updateRace(room, now)
     advanceDefense(room, now, sampleLifetime)
+    advanceRelay(room, now, sampleLifetime)
     updateDemoCadence(room, now)
     if (viewedRooms.has(room.code)) broadcast(room)
   }

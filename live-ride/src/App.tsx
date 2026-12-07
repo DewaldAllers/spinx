@@ -6,6 +6,7 @@ import { cadenceStatus, useMotionCadence } from './cadence'
 import { cadenceZone, cadenceZones } from './cadenceZones'
 import { DefenseBoard } from './DefenseBoard'
 import { RaceVelodrome } from './RaceVelodrome'
+import { RelayBoard, RelayRiderStatus } from './RelayBoard'
 import { InstructorComments, RiderSocial } from './RiderSocial'
 import type { ClassSession, CommandValue, DefenseDifficulty, Mode, MotionState, Race, Rider, RiderSession, Room, TeamId, TimedActivity } from './types'
 
@@ -269,8 +270,13 @@ function useActivityVisible(activity: TimedActivity | null | undefined, serverNo
 function useVisibleGames(room: Room | null) {
   const race = useActivityVisible(room?.race, room?.serverNow) ? room?.race : null
   const defense = useActivityVisible(room?.defense, room?.serverNow) ? room?.defense : null
-  const showDefense = defense && (!race || defense.startsAt > race.startsAt) ? defense : null
-  return { showRace: !!race && !showDefense, showDefense }
+  const relay = useActivityVisible(room?.relay, room?.serverNow) ? room?.relay : null
+  const latest = Math.max(race?.startsAt ?? 0, defense?.startsAt ?? 0, relay?.startsAt ?? 0)
+  return {
+    showRace: race?.startsAt === latest,
+    showDefense: defense?.startsAt === latest ? defense : null,
+    showRelay: relay?.startsAt === latest ? relay : null,
+  }
 }
 
 function RaceBoard({ room, scene = false, projector = false }: { room: Room; scene?: boolean; projector?: boolean }) {
@@ -339,21 +345,26 @@ function RiderList({ room }: { room: Room }) {
 }
 
 function RoomControls({ room, hostId, connected }: { room: Room; hostId: string; connected: boolean }) {
-  const [game, setGame] = useState<'race' | 'defense'>('race')
+  const [game, setGame] = useState<'race' | 'defense' | 'relay'>('race')
   const [duration, setDuration] = useState(60)
+  const [sprintDuration, setSprintDuration] = useState(30)
   const [difficulty, setDifficulty] = useState<DefenseDifficulty>('medium')
   const [includeInstructor, setIncludeInstructor] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const race = room.race && room.race.status !== 'finished' ? room.race : null
   const defense = room.defense && room.defense.status !== 'finished' ? room.defense : null
-  const active = defense ?? race
+  const relay = room.relay && room.relay.status !== 'finished' ? room.relay : null
+  const active = relay ?? defense ?? race
   const canChooseGame = room.defense !== undefined
-  const selectedGame = defense ? 'defense' : race || !canChooseGame ? 'race' : game
+  const games = room.relay === undefined ? ['race', 'defense'] as const : ['race', 'defense', 'relay'] as const
+  const selectedGame = relay ? 'relay' : defense ? 'defense' : race || !canChooseGame ? 'race' : game
   const isDefense = selectedGame === 'defense'
+  const isRelay = selectedGame === 'relay'
+  const gameDuration = isRelay ? sprintDuration : duration
   const difficulties = room.defenseDifficulties
   const riderCount = room.riders.filter(rider => rider.connected).length
-  const minRiders = isDefense ? 1 : 2
+  const minRiders = isRelay ? 4 : isDefense ? 1 : 2
   const canIncludeInstructor = room.instructorInGame !== undefined
   const participants = riderCount + Number(canIncludeInstructor && includeInstructor)
   const demoSpots = Math.max(0, (room.riderLimit ?? 9) - riderCount)
@@ -374,10 +385,10 @@ function RoomControls({ room, hostId, connected }: { room: Room; hostId: string;
   return <div className="control-stack">
     <section className="panel">
       <div className="panel-title"><h3>{canChooseGame ? 'Game controls' : 'Team race'}</h3><span className="race-flag" aria-hidden="true" /></div>
-      {canChooseGame && <div className="game-picker" role="group" aria-label="Game">
-        {(['race', 'defense'] as const).map(id => <button type="button" key={id} className={'game-choice ' + id}
+      {canChooseGame && <div className="game-picker" data-relay={games.length === 3 || undefined} role="group" aria-label="Game">
+        {games.map(id => <button type="button" key={id} className={'game-choice ' + id}
           aria-pressed={selectedGame === id} disabled={!!active || busy} onClick={() => setGame(id)}>
-          <i aria-hidden="true" /><span>{id === 'race' ? 'Team Race' : 'Orbit Defense'}</span>
+          <i aria-hidden="true" /><span>{id === 'relay' ? 'Baton Relay' : id === 'race' ? 'Team Race' : 'Orbit Defense'}</span>
         </button>)}
       </div>}
       {canIncludeInstructor && <label className="include-instructor">
@@ -385,10 +396,12 @@ function RoomControls({ room, hostId, connected }: { room: Room; hostId: string;
           onChange={event => setIncludeInstructor(event.target.checked)} />
         <span>Include instructor</span>
       </label>}
-      {active ? <button className="danger wide" disabled={busy || !connected} onClick={() => command(isDefense ? 'stopDefense' : 'stopRace')}>
-        {active.status === 'countdown' ? 'Cancel countdown' : isDefense ? 'End round' : 'End race'}
+      {active ? <button className="danger wide" disabled={busy || !connected} onClick={() => command(isRelay ? 'stopRelay' : isDefense ? 'stopDefense' : 'stopRace')}>
+        {active.status === 'countdown' ? 'Cancel countdown' : isRelay ? 'End relay' : isDefense ? 'End round' : 'End race'}
       </button> : <>
         {isDefense && <p className="game-instructions">Pedal together to fire faster. Keep the shields up until time runs out.</p>}
+        {isRelay && <p className="game-instructions">One rider per team sprints at a time. The team that covers the most distance wins.
+          {participants >= minRiders && participants % 2 === 1 && ' One rider will sit out this round to keep the teams even.'}</p>}
         {isDefense && !!difficulties?.length && <label className="game-option">Difficulty
           <select value={difficulty} disabled={busy} onChange={event => {
             const selected = difficulties.find(level => level === event.target.value)
@@ -397,18 +410,18 @@ function RoomControls({ room, hostId, connected }: { room: Room; hostId: string;
             {difficulties.map(level => <option key={level} value={level}>{level[0].toUpperCase() + level.slice(1)}</option>)}
           </select>
         </label>}
-        <fieldset className="duration-options"><legend>{isDefense ? 'Round duration' : 'Race duration'}</legend>
-          {[30, 60, 120].map(seconds => <label key={seconds}>
-            <input type="radio" name="game-duration" checked={duration === seconds} onChange={() => setDuration(seconds)} />
+        <fieldset className="duration-options"><legend>{isRelay ? 'Sprint per rider' : isDefense ? 'Round duration' : 'Race duration'}</legend>
+          {(isRelay ? [15, 30, 60] : [30, 60, 120]).map(seconds => <label key={seconds}>
+            <input type="radio" name="game-duration" checked={gameDuration === seconds} onChange={() => (isRelay ? setSprintDuration : setDuration)(seconds)} />
             <span>{seconds === 120 ? '2 min' : seconds + ' sec'}</span>
           </label>)}
         </fieldset>
         <button className="primary wide" disabled={busy || !connected || participants < minRiders} onClick={() =>
-          command(isDefense ? 'startDefense' : 'startRace', canIncludeInstructor || (isDefense && difficulties?.length)
-            ? { duration, difficulty: isDefense ? difficulty : undefined, includeInstructor } : duration)}>
-          {isDefense ? 'Start Orbit Defense' : 'Start race'}
+          command(isRelay ? 'startRelay' : isDefense ? 'startDefense' : 'startRace', canIncludeInstructor || (isDefense && difficulties?.length)
+            ? { duration: gameDuration, difficulty: isDefense ? difficulty : undefined, includeInstructor } : duration)}>
+          {isRelay ? 'Start relay' : isDefense ? 'Start Orbit Defense' : 'Start race'}
         </button>
-        {participants < minRiders && <p className="muted">{isDefense ? 'At least one participant is needed.' : 'At least two participants are needed.'}</p>}
+        {participants < minRiders && <p className="muted">{isRelay ? 'At least four participants are needed.' : isDefense ? 'At least one participant is needed.' : 'At least two participants are needed.'}</p>}
       </>}
       {room.mode === 'demo' && demoSpots > 0 &&
         <button className="secondary wide add-demo" disabled={busy || !connected || !!active} onClick={() => command('addDemo')}>
@@ -488,7 +501,7 @@ function Reaction({ room }: { room: Room }) {
 
 function HostRoom({ code }: { code: string }) {
   const { room, error, connected } = useRoom(code)
-  const { showRace, showDefense } = useVisibleGames(room)
+  const { showRace, showDefense, showRelay } = useVisibleGames(room)
   const hostId = localStorage.getItem('host:' + code)
   if (!hostId) return <Notice message="Open the instructor view on the device that created this class." />
   if (!room) return <Notice message={error || 'Connecting to the class…'} loading={!error} />
@@ -515,6 +528,7 @@ function HostRoom({ code }: { code: string }) {
       <div className="dashboard-main">
         {showRace && <RaceBoard room={room} scene />}
         {showDefense && <DefenseBoard round={showDefense} serverNow={room.serverNow} scene />}
+        {showRelay && <RelayBoard round={showRelay} serverNow={room.serverNow} scene />}
         {room.endedAt ? <section className="panel class-summary">
           <h3>Class ended</h3>
           <p>{riderCount} {riderCount === 1 ? 'rider' : 'riders'} at the close of class.</p>
@@ -583,9 +597,12 @@ function InstructorCadence({ room, hostId }: { room: Room; hostId: string }) {
   const rpm = demo ? (demoOn ? demoRpm : null) : motion.rpm
   const zone = cadenceZone(rpm)
   const team = room.race?.status !== 'finished' ? room.race?.instructorTeam : null
+  const relay = room.relay
   useCadenceBroadcast(room.code, { hostId }, signal === 'tracking' ? rpm ?? 0 : 0, signal)
   return <section className="panel instructor-cadence">
     <div className="panel-title"><h3>My cadence</h3><span className="count-pill">{team ? 'Team ' + teamNames[team] : 'Instructor'}</span></div>
+    {relay && (room.instructorInGame || relay.alternate?.id === 'instructor') &&
+      <RelayRiderStatus round={relay} playerId="instructor" serverNow={room.serverNow} />}
     <strong data-zone={zone?.id}>{rpm ?? '—'} <small>RPM</small></strong>
     {zone && <span className="instructor-zone" data-zone={zone.id}>{zone.label}</span>}
     {demo && demoOn && <label>Demo cadence<input type="range" min={0} max={150} value={demoRpm} onChange={event => setDemoRpm(Number(event.target.value))} /></label>}
@@ -659,7 +676,7 @@ function RiderControls({ room, rider, session, showRace }: { room: Room; rider: 
 
 function RiderRoom({ code }: { code: string }) {
   const { room, error, connected } = useRoom(code)
-  const { showRace, showDefense } = useVisibleGames(room)
+  const { showRace, showDefense, showRelay } = useVisibleGames(room)
   const stored = sessionStorage.getItem('rider:' + code)
   const session = stored ? JSON.parse(stored) as RiderSession : null
   if (!session) return <Notice message="Join with your class code first." joinCode={code} />
@@ -677,12 +694,15 @@ function RiderRoom({ code }: { code: string }) {
       <h3>Class ended</h3><p>Thanks for riding, {rider.name}.</p>
       <a className="secondary" href={route('join')}>Join another class</a>
     </section> : <>
+      {showRelay && <RelayRiderStatus round={showRelay} playerId={rider.id} serverNow={room.serverNow} />}
       <RiderControls room={room} rider={rider} session={session} showRace={showRace} />
       <RiderSocial room={room} session={session} connected={connected}
-        game={showRace ? <RaceBoard room={room} /> : showDefense ? <DefenseBoard round={showDefense} serverNow={room.serverNow} /> : null} />
+        game={showRace ? <RaceBoard room={room} /> : showDefense ? <DefenseBoard round={showDefense} serverNow={room.serverNow} />
+          : showRelay ? <RelayBoard round={showRelay} serverNow={room.serverNow} /> : null} />
     </>}
     {room.endedAt && showRace && <RaceBoard room={room} />}
     {room.endedAt && showDefense && <DefenseBoard round={showDefense} serverNow={room.serverNow} />}
+    {room.endedAt && showRelay && <RelayBoard round={showRelay} serverNow={room.serverNow} />}
     <Reaction room={room} />
   </main></>
 }
@@ -723,8 +743,8 @@ async function toggleProjectorFullscreen() {
 function StudioDisplay({ code }: { code: string }) {
   useKeepScreenOn()
   const { room, error, connected } = useRoom(code)
-  const { showRace, showDefense } = useVisibleGames(room)
-  const showGame = showRace || !!showDefense
+  const { showRace, showDefense, showRelay } = useVisibleGames(room)
+  const showGame = showRace || !!showDefense || !!showRelay
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement)
   useEffect(() => {
     const sync = () => setFullscreen(!!document.fullscreenElement)
@@ -761,6 +781,7 @@ function StudioDisplay({ code }: { code: string }) {
     <div className={'projector-content' + (showGame && !room.endedAt ? ' projector-racing' : '')}>
       {showRace && <RaceBoard room={room} scene projector />}
       {showDefense && <DefenseBoard round={showDefense} serverNow={room.serverNow} scene projector />}
+      {showRelay && <RelayBoard round={showRelay} serverNow={room.serverNow} scene projector />}
       {!room.endedAt && <ProjectorCadence room={room} />}
     </div>
     {room.endedAt && !showGame && <section className="panel class-summary"><h2>Thanks for riding</h2></section>}

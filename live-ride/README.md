@@ -35,6 +35,10 @@ Each class has nine rider places and one separate instructor place. In a demo cl
 4. The 3D velodrome follows the cyclists around a banked track and through the finish. The 30-second, 1-minute and 2-minute races cover 3, 5 and 9 virtual laps. The race clock moves the scene towards the finish, the scores determine the gap, and live cadence drives the pedalling. The 2D race remains available on devices without WebGL 2 and when reduced motion is enabled. At the timed finish, the winner crosses first, or both cross together on a tie. The result stays on screen for eight seconds before the projector returns to the rider board and phones return to cadence. The instructor can still open **Last race**.
 5. Choose **End class** and confirm to close the join code and stop cadence updates.
 
+## Try Baton Relay
+
+Choose **Baton Relay** and a 15-, 30-, or 60-second sprint per rider. At least four participants are needed. SpinX shuffles two equal teams and rotates which rider sits out when the count is odd. Only the current rider's cadence adds to their team's distance, at four virtual metres per full pedal turn. Both teams pass the baton automatically on the same timer. The projector shows the current and next riders together, and the longer total distance wins.
+
 ## Try Orbit Defense
 
 In **Games**, choose **Orbit Defense**, select **Easy**, **Medium**, or **Hard**, and start a round with at least one connected rider. Higher levels send faster, denser waves and give the class fewer shields. On Hard, each wave opens with a pair of drones.

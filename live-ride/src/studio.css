@@ -203,3 +203,35 @@ h1,h2,h3,.hero-code strong,.entry-card strong,.display-clock b,.cadence-value st
 @container (max-width: 288px) {
   .emoji-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
+
+.game-picker[data-relay] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.game-choice.relay i { width: 34px; height: 8px; margin: 6px 0; transform: rotate(-27deg); border-color: #dbf5f9; background: #80dfff; }
+.relay-heading .display-clock { white-space: nowrap; }
+.relay-lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.relay-team {
+  min-width: 0; overflow: hidden; background: #15243a; border: 1px solid #3b526e;
+  border-top: 3px solid var(--team); border-radius: 9px;
+}
+.relay-team-heading { padding: 11px; display: flex; gap: 4px 10px; flex-wrap: wrap; justify-content: space-between; align-items: baseline; }
+.relay-team-heading h3 { color: var(--team); font-size: clamp(1.1rem, 2vw, 1.9rem); }
+.relay-team-heading strong { font: 700 clamp(1.35rem, 3vw, 3.05rem)/1 var(--display, sans-serif); font-variant-numeric: tabular-nums; }
+.relay-team-heading small { font: 700 .7rem/1 system-ui, sans-serif; }
+.relay-lane { width: 100%; display: block; background: #0b1829; }
+.relay-roster { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+.relay-roster > div { min-width: 0; padding: 9px 11px; }
+.relay-roster > div + div { border-left: 1px solid #3b526e; }
+.relay-roster dt { font-size: .7rem; font-weight: 750; color: #a8bed6; }
+.relay-roster dd { margin: 3px 0 0; overflow-wrap: anywhere; font-size: clamp(.84rem, 1.5vw, 1.25rem); font-weight: 760; }
+.relay-roster [data-ready] { background: #275572; }
+.relay-roster [data-ready] dt { color: #d5f4ff; }
+.relay-rider-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 12px; padding: 11px; margin: 0 0 9px; border-radius: 7px; background: #172e45; color: #edfbff; }
+.relay-rider-note strong { color: var(--team, #edfbff); }
+.relay-rider-note[data-ready] { outline: 1px solid var(--team, #80dfff); }
+.relay-board .score-note { margin-top: 8px; }
+.projector-stage .relay-team-heading { padding: 12px 14px; }
+.projector-stage .relay-lane { height: clamp(145px, 37dvh, 370px); }
+@media (max-width: 530px) {
+  .relay-roster { grid-template-columns: 1fr; }
+  .relay-roster > div + div { border-left: 0; border-top: 1px solid #3b526e; }
+  .projector-stage .relay-lane { height: auto; }
+}
