@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 640" preserveAspectRatio="xMaxYMid slice">
+  <title>Banked velodrome in neon blue and navy</title>
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0.9" x2="1" y2="0.1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#101a2b"/><stop offset=".56" stop-color="#142238"/><stop offset="1" stop-color="#1a3654"/>
+    </linearGradient>
+    <linearGradient id="track" x1="0" y1="0" x2="1" y2="0" gradientUnits="objectBoundingBox">
+      <stop stop-color="#258df5"/><stop offset=".48" stop-color="#47ceff"/><stop offset="1" stop-color="#1262c9"/>
+    </linearGradient>
+    <linearGradient id="veil">
+      <stop offset=".10" stop-color="#101a2b"/><stop offset=".37" stop-color="#101a2b" stop-opacity=".88"/>
+      <stop offset=".66" stop-color="#101a2b" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grain" width="6" height="6" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".65" fill="#c2ecff" opacity=".32"/><circle cx="4" cy="5" r=".55" fill="#0a1321" opacity=".6"/>
+    </pattern>
+    <path id="oval" d="M-235-165H235a165 165 0 0 1 0 330H-235a165 165 0 0 1 0-330Z"/>
+  </defs>
+  <path fill="url(#ink)" d="M0 0h1440v640H0z"/>
+  <g transform="translate(1050 299) rotate(-35) skewX(-9) scale(1.18 .86)" fill="none">
+    <use href="#oval" stroke="#41abff" stroke-width="306" opacity=".20"/>
+    <use href="#oval" stroke="#152942" stroke-width="303"/>
+    <use href="#oval" stroke="#5090bf" stroke-width="272" stroke-dasharray="2 6" opacity=".6"/>
+    <use href="#oval" stroke="#112137" stroke-width="237"/>
+    <use href="#oval" stroke="#98eaff" stroke-width="215"/>
+    <use href="#oval" stroke="#112033" stroke-width="210"/>
+    <use href="#oval" stroke="url(#track)" stroke-width="196"/>
+    <g stroke="#143754">
+      <use href="#oval" stroke-width="160"/><use href="#oval" stroke="url(#track)" stroke-width="156"/>
+      <use href="#oval" stroke-width="122"/><use href="#oval" stroke="url(#track)" stroke-width="118"/>
+      <use href="#oval" stroke-width="84"/><use href="#oval" stroke="url(#track)" stroke-width="80"/>
+      <use href="#oval" stroke-width="46"/><use href="#oval" stroke="#acddff" stroke-width="42"/>
+      <use href="#oval" stroke-width="9"/><use href="#oval" stroke="#40aaff" stroke-width="5"/>
+    </g>
+    <path d="M136-262v193m4-193v193" stroke="#e9f9ff" stroke-width="2" opacity=".9"/>
+    <g fill="#101a2b" stroke="#bbebff" stroke-width="2">
+      <rect x="-167" y="181" width="25" height="7" rx="3.5"/><rect x="-201" y="181" width="25" height="7" rx="3.5"/>
+      <rect x="-223" y="204" width="25" height="7" rx="3.5"/>
+    </g>
+  </g>
+  <path fill="url(#grain)" opacity=".52" d="M0 0h1440v640H0z"/>
+  <path fill="url(#veil)" d="M0 0h1440v640H0z"/>
+</svg>

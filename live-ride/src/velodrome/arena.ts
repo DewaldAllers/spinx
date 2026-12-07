@@ -76,19 +76,19 @@ function woodMap() {
       const y = Math.floor(strip * 512 / 52)
       const nextY = Math.floor((strip + 1) * 512 / 52)
       const tint = noise(strip)
-      ctx.fillStyle = 'hsl(32 45% ' + (49 + tint * 15) + '%)'
+      ctx.fillStyle = 'hsl(211 34% ' + (49 + tint * 15) + '%)'
       ctx.fillRect(0, y, 512, nextY - y)
-      ctx.fillStyle = '#75462f39'
+      ctx.fillStyle = '#14295446'
       ctx.fillRect(0, y, 512, 1)
       for (let section = 0; section < 12; section++) {
         const seed = strip * 57 + section * 3
         const x = Math.floor(noise(seed + 3) * 490)
         const grain = Math.floor(y + noise(seed + 6) * (nextY - y))
-        ctx.fillStyle = section % 3 ? '#fff0be16' : '#5a352815'
+        ctx.fillStyle = section % 3 ? '#e6f5ff22' : '#132b581c'
         ctx.fillRect(x, grain, 12 + noise(seed + 2) * 60, 1)
       }
       const join = Math.round(noise(strip + 231) * 210)
-      ctx.fillStyle = '#42241733'
+      ctx.fillStyle = '#10274644'
       for (let x = join; x < 512; x += 256) ctx.fillRect(x, y, 1, nextY - y)
     }
   })
@@ -102,7 +102,7 @@ function signMap(text: string) {
   return texture(512, 128, ctx => {
     ctx.fillStyle = '#141925'
     ctx.fillRect(0, 0, 512, 128)
-    ctx.fillStyle = '#ddff50'
+    ctx.fillStyle = '#45ceff'
     ctx.fillRect(0, 0, 12, 128)
     ctx.fillRect(500, 0, 12, 128)
     ctx.fillStyle = '#f6f8ff'
@@ -117,7 +117,7 @@ function addFinishLine(arena: THREE.Group) {
   const rows = 2
   const cols = 18
   const step = 8.8 / cols
-  const light = new THREE.MeshBasicMaterial({ color: '#f8e9cd', side: THREE.DoubleSide })
+  const light = new THREE.MeshBasicMaterial({ color: '#eaf6ff', side: THREE.DoubleSide })
   const dark = new THREE.MeshBasicMaterial({ color: '#222634', side: THREE.DoubleSide })
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
@@ -175,11 +175,11 @@ function arenaSeating(arena: THREE.Group) {
   }
 
   const charcoal = new THREE.MeshStandardMaterial({ color: '#232b43', side: THREE.DoubleSide, roughness: .75 })
-  const led = new THREE.MeshBasicMaterial({ color: '#91a5f7', side: THREE.DoubleSide })
-  const warmLed = new THREE.MeshBasicMaterial({ color: '#c7d6ff', side: THREE.DoubleSide })
+  const led = new THREE.MeshBasicMaterial({ color: '#45ceff', side: THREE.DoubleSide })
+  const ceilingLight = new THREE.MeshBasicMaterial({ color: '#d7edff', side: THREE.DoubleSide })
   arena.add(fascia(7.8, 1, 3.55, charcoal), fascia(7.77, 4.03, .06, led))
   arena.add(fascia(19.3, 8.7, 9.3, charcoal), fascia(19.25, 11.1, .095, led))
-  arena.add(fascia(19.25, 14.6, .10, warmLed))
+  arena.add(fascia(19.25, 14.6, .10, ceilingLight))
 
   const branding = new THREE.MeshBasicMaterial({ map: signMap('SPINX') })
   const placard = new THREE.PlaneGeometry(4.6, .95)
@@ -198,7 +198,7 @@ function arenaSeating(arena: THREE.Group) {
     joist.position.set(-48 + i * 7.5, 13.5 + (i % 2) * .32, 0)
     arena.add(joist)
     for (const z of [-14, -8, 8, 14]) {
-      const lamp = new THREE.Mesh(fixture, warmLed)
+      const lamp = new THREE.Mesh(fixture, ceilingLight)
       lamp.position.set(joist.position.x, joist.position.y - .18, z)
       arena.add(lamp)
     }
@@ -212,7 +212,7 @@ function finishBridge(arena: THREE.Group) {
   bridge.rotation.y = -Math.atan2(p.dz, p.dx)
   arena.add(bridge)
   const structure = new THREE.MeshStandardMaterial({ color: '#313950', roughness: .32, metalness: .5 })
-  const trim = new THREE.MeshBasicMaterial({ color: '#d9fc53' })
+  const trim = new THREE.MeshBasicMaterial({ color: '#45ceff' })
   const inside = -9.3
   const outside = 4.82
   for (const z of [inside, outside]) {
@@ -242,10 +242,27 @@ export function createArena() {
     new THREE.MeshStandardMaterial({ color: '#252d45', roughness: .92 }))
   floor.rotation.x = -Math.PI / 2
   arena.add(floor)
-  surface(-8, inner, new THREE.MeshStandardMaterial({ color: '#297182', roughness: .68 }), 0, true)
+  const infield = texture(1024, 384, ctx => {
+    ctx.fillStyle = '#1e3346'
+    ctx.fillRect(0, 0, 1024, 384)
+    ctx.translate(512, 192)
+    ctx.transform(1, 0, -.16, 1, 0, 0)
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#45ceff'
+    ctx.font = '900 166px sans-serif'
+    ctx.fillText('SPINX', 0, 28)
+    ctx.fillStyle = '#d7e5f3'
+    ctx.font = 'bold 28px monospace'
+    ctx.fillText('I N D O O R   C Y C L I N G', 0, 86)
+  })
+  const graphic = new THREE.Mesh(new THREE.PlaneGeometry(37, 14), new THREE.MeshBasicMaterial({ map: infield }))
+  graphic.rotation.x = -Math.PI / 2
+  graphic.position.y = .04
+  arena.add(graphic)
+  surface(-8, inner, new THREE.MeshStandardMaterial({ color: '#295c83', roughness: .68 }), 0, true)
   surface(inner, 5, new THREE.MeshStandardMaterial({ map: woodMap(), roughness: .63 }))
   surface(5, 5.35, new THREE.MeshStandardMaterial({ color: '#3b4056', roughness: .7 }))
-  for (const [lane, color, span] of [[-4.35, '#fbe8cb', .075], [-3.25, '#2b302a', .06], [-1.12, '#ac403a', .07], [1.25, '#344961', .07], [4.86, '#efe3c8', .09]] as const) {
+  for (const [lane, color, span] of [[-4.35, '#e8f4ff', .075], [-3.25, '#233246', .06], [-1.12, '#266aad', .07], [1.25, '#184363', .07], [4.86, '#98dfff', .09]] as const) {
     surface(lane, lane + span, new THREE.MeshBasicMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2 }), .027)
   }
   for (const height of [.36, .86]) {

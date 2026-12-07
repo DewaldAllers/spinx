@@ -13,10 +13,11 @@ const rooms = new Map()
 const colors = ['#ff8a4c', '#8be28b', '#79a7ff', '#d68cff', '#ffd166', '#5eead4']
 const reactions = ['🔥', '👏', '⚡', '💪', '🚀', '🏆']
 const sampleLifetime = 3000
+const cadenceHoldMs = 5000
 const presenceLifetime = 10000
 const closedRoomLifetime = 6 * 60 * 60 * 1000
 const commentLimit = 32
-const riderLimit = 8
+const riderLimit = 9
 const motionStates = ['off', 'connecting', 'waiting', 'tracking', 'no-data']
 
 function newCode() {
@@ -26,6 +27,11 @@ function newCode() {
     code = Array.from({ length: 4 }, () => alphabet[randomInt(alphabet.length)]).join('')
   } while (rooms.has(code))
   return code
+}
+
+function heldCadence(reading, now) {
+  if (reading.signal === 'waiting' && now - reading.lastSample < sampleLifetime &&
+      now - reading.lastTrackedAt < cadenceHoldMs) return reading.lastCadence
 }
 
 function publicRoom(room, now = Date.now()) {
@@ -39,15 +45,18 @@ function publicRoom(room, now = Date.now()) {
     connected: presentAt - rider.lastSeen < presenceLifetime,
     rpm: !endedAt && now - rider.lastSample < sampleLifetime ? rider.rpm : 0,
     signal: !endedAt && now - rider.lastSeen < sampleLifetime ? rider.signal : 'off',
+    lastCadence: endedAt ? undefined : heldCadence(rider, now),
     team: rider.team,
     revolutions: rider.revolutions,
   }))
   const instructor = room.instructor
   const instructorCadence = !endedAt && instructor && now - instructor.lastSample < sampleLifetime &&
     (instructor.signal === 'tracking' || instructor.signal === 'demo' || instructor.signal === 'waiting')
-    ? { rpm: instructor.signal === 'waiting' ? instructor.lastCadence ?? null : instructor.rpm }
+    ? { rpm: instructor.signal === 'waiting' ? heldCadence(instructor, now) ?? null : instructor.rpm, live: instructor.signal !== 'waiting' }
     : null
-  return { code, title, hostName, mode, riders, riderLimit, instructorCadence, race, defense: publicDefense(room.defense), defenseDifficulties, reaction, comments, endedAt, serverNow: now }
+  const instructorInGame = !endedAt && ((race?.status !== 'finished' && !!race?.instructorTeam) ||
+    defenseIsActive(room.defense) && room.defense.riderIds.has(instructor.id))
+  return { code, title, hostName, mode, riders, riderLimit, instructorCadence, instructorInGame, race, defense: publicDefense(room.defense), defenseDifficulties, reaction, comments, endedAt, serverNow: now }
 }
 
 function occupiesRiderSlot(room, rider, now) {
@@ -112,10 +121,13 @@ function updateDemoCadence(room, now) {
   }
 }
 
-function startRace(room, duration, now) {
+function gameRoster(room, now, includeInstructor) {
   const roster = [...room.riders.values()].filter(rider => now - rider.lastSeen < presenceLifetime)
-  if (roster.length < 2) return false
+  if (includeInstructor) roster.push(room.instructor)
+  return roster
+}
 
+function startRace(room, roster, duration, now) {
   for (let i = roster.length - 1; i > 0; i--) {
     const j = randomInt(i + 1)
     ;[roster[i], roster[j]] = [roster[j], roster[i]]
@@ -131,7 +143,7 @@ function startRace(room, duration, now) {
       ;[roster[even], roster[odd]] = [roster[odd], roster[even]]
     }
   }
-  for (const rider of room.riders.values()) {
+  for (const rider of [...room.riders.values(), room.instructor]) {
     rider.team = null
     rider.revolutions = 0
   }
@@ -143,9 +155,8 @@ function startRace(room, duration, now) {
   room.lastTeams = new Map(roster.map((rider, index) => [rider.id, index % 2]))
   const startsAt = now + 3000
   room.previousRace = room.race
-  room.race = { status: 'countdown', startsAt, endsAt: startsAt + duration * 1000, finishedAt: null, teams, winner: null }
+  room.race = { status: 'countdown', startsAt, endsAt: startsAt + duration * 1000, finishedAt: null, teams, winner: null, instructorTeam: room.instructor.team }
   room.scoredAt = startsAt
-  return true
 }
 
 function updateRace(room, now, endEarly = false) {
@@ -155,7 +166,7 @@ function updateRace(room, now, endEarly = false) {
   const until = Math.min(now, race.endsAt)
   const totals = { volt: 0, flare: 0 }
 
-  for (const rider of room.riders.values()) {
+  for (const rider of [...room.riders.values(), room.instructor]) {
     if (!rider.team) continue
     const sampleStart = Math.max(room.scoredAt, rider.lastSample)
     const sampleEnd = Math.min(until, rider.lastSample + sampleLifetime)
@@ -185,6 +196,7 @@ app.post('/api/rooms', (req, res) => {
   }
   const hostId = randomUUID()
   const room = { code: newCode(), title, hostName, hostId, mode, riders: new Map(), race: null, reaction: null, comments: [], endedAt: null }
+  room.instructor = { id: 'instructor', rpm: 0, lastSample: 0, signal: 'off', team: null, revolutions: 0 }
   rooms.set(room.code, room)
   res.status(201).json({ room: publicRoom(room), hostId })
 })
@@ -201,7 +213,7 @@ app.post('/api/rooms/:code/join', (req, res) => {
   const name = String(req.body?.name ?? '').trim().slice(0, 24)
   if (!name) return res.status(400).json({ error: 'Enter a rider name.' })
   if (!freeRiderSlots(room, Date.now())) {
-    return res.status(409).json({ error: 'This class is full. It holds eight riders plus the instructor.' })
+    return res.status(409).json({ error: 'This class is full. It holds ' + riderLimit + ' riders plus the instructor.' })
   }
   const rider = addRider(room, name)
   broadcast(room)
@@ -225,25 +237,30 @@ app.post('/api/rooms/:code/command', (req, res) => {
   const inProgress = room.race && room.race.status !== 'finished'
   const defending = defenseIsActive(room.defense)
   switch (command) {
-    case 'startRace':
+    case 'startRace': {
       if (inProgress || defending) return res.status(409).json({ error: 'A game is already in progress.' })
-      if (![30, 60, 120].includes(value)) return res.status(400).json({ error: 'Choose a race duration.' })
-      if (!startRace(room, value, now)) return res.status(409).json({ error: 'At least two connected riders are needed.' })
+      const { duration, includeInstructor } = typeof value === 'number' ? { duration: value } : value ?? {}
+      if (![30, 60, 120].includes(duration)) return res.status(400).json({ error: 'Choose a race duration.' })
+      const roster = gameRoster(room, now, includeInstructor === true)
+      if (roster.length < 2) return res.status(409).json({ error: 'At least two participants are needed.' })
+      startRace(room, roster, duration, now)
       break
+    }
     case 'stopRace':
       if (room.race?.status === 'countdown') {
         room.race = room.previousRace
         for (const rider of room.riders.values()) rider.team = null
+        room.instructor.team = null
       } else if (inProgress) updateRace(room, now, true)
       break
     case 'startDefense': {
       if (inProgress || defending) return res.status(409).json({ error: 'A game is already in progress.' })
-      const { duration, difficulty } = typeof value === 'number' ? { duration: value, difficulty: 'medium' } : value ?? {}
+      const { duration, difficulty, includeInstructor } = typeof value === 'number' ? { duration: value, difficulty: 'medium' } : value ?? {}
       if (![30, 60, 120].includes(duration)) return res.status(400).json({ error: 'Choose a round duration.' })
       if (!defenseDifficulties.includes(difficulty)) return res.status(400).json({ error: 'Choose Easy, Medium, or Hard.' })
-      const riders = [...room.riders.values()].filter(rider => now - rider.lastSeen < presenceLifetime)
+      const riders = gameRoster(room, now, includeInstructor === true)
       const defense = createDefense(riders, duration, now, difficulty)
-      if (!defense) return res.status(409).json({ error: 'At least one connected rider is needed.' })
+      if (!defense) return res.status(409).json({ error: 'At least one participant is needed.' })
       room.defense = defense
       break
     }
@@ -280,6 +297,20 @@ app.post('/api/rooms/:code/command', (req, res) => {
   res.json({ ok: true })
 })
 
+function recordCadence(reading, state, rpm, now) {
+  const measured = state === 'demo' || state === 'tracking'
+  reading.lastSample = now
+  reading.signal = state
+  reading.rpm = measured ? Math.round(rpm) : 0
+  if (measured) {
+    reading.lastCadence = reading.rpm
+    reading.lastTrackedAt = now
+  } else if (state !== 'waiting') {
+    reading.lastCadence = undefined
+    reading.lastTrackedAt = undefined
+  }
+}
+
 app.post('/api/rooms/:code/telemetry', (req, res) => {
   const room = getRoom(req, res)
   if (!room) return
@@ -296,21 +327,17 @@ app.post('/api/rooms/:code/telemetry', (req, res) => {
   const now = Date.now()
   const state = room.mode === 'demo' && (!instructor || signal !== 'off')
     ? 'demo' : motionStates.includes(signal) ? signal : 'off'
-  const measured = state === 'demo' || state === 'tracking'
-  if (instructor) {
-    const lastCadence = measured ? Math.round(rpm) : state === 'waiting' ? room.instructor?.lastCadence : undefined
-    room.instructor = { lastSample: now, signal: state, rpm: measured ? Math.round(rpm) : 0, lastCadence }
-    return res.json({ ok: true })
-  }
   updateRace(room, now)
   advanceDefense(room, now, sampleLifetime)
+  if (instructor) {
+    recordCadence(room.instructor, state, rpm, now)
+    return res.json({ ok: true })
+  }
   if (!occupiesRiderSlot(room, rider, now) && !freeRiderSlots(room, now)) {
     return res.status(409).json({ error: 'This class is full. Keep the page open to reconnect when a spot becomes available.' })
   }
   rider.lastSeen = now
-  rider.lastSample = now
-  rider.signal = state
-  rider.rpm = measured ? Math.round(rpm) : 0
+  recordCadence(rider, state, rpm, now)
   res.json({ ok: true })
 })
 

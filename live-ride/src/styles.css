@@ -22,7 +22,6 @@ h1, h2, h3, p { margin: 0; }
 :focus-visible { outline: 2px solid var(--acid); outline-offset: 4px; }
 
 .logo { display: inline-flex; align-items: center; gap: 9px; font-size: 1.16rem; font-weight: 900; letter-spacing: .06em; }
-.logo-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--acid); color: #151918; font-size: 23px; font-style: italic; line-height: 1; }
 .logo em { color: var(--muted); font-size: .62rem; font-style: normal; font-weight: 800; letter-spacing: .15em; }
 .topbar, .home-shell nav, .studio-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .topbar { min-height: 66px; padding: 12px max(24px, calc((100% - 1220px) / 2)); border-bottom: 1px solid #27282d; background: #141519; }
@@ -76,7 +75,7 @@ h1, h2, h3, p { margin: 0; }
 .form-card h2 { margin-bottom: 20px; font-size: clamp(1.8rem, 4vw, 2.5rem); letter-spacing: -.055em; }
 .form-card .muted { margin: 6px 0 16px; }
 label { display: block; font-size: .85rem; font-weight: 650; }
-label input:not([type=range], [type=radio]), select {
+label input:not([type=range], [type=radio], [type=checkbox]), select {
   display: block; width: 100%; min-width: 0; padding: 10px 12px; margin: 6px 0 15px;
   border: 1px solid #444650; border-radius: 7px; color: inherit; background: #121317;
 }
@@ -205,6 +204,14 @@ label input:not([type=range], [type=radio]), select {
   border-color: #454839;
 }
 .cadence-label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+[data-zone='very-slow'] { --zone-color: #b3b6b8; }
+[data-zone='slow'] { --zone-color: #24c4df; }
+[data-zone='moderate'] { --zone-color: #36d861; }
+[data-zone='fast'] { --zone-color: #ffda3d; }
+[data-zone='very-fast'] { --zone-color: #ff5267; }
+:is(.rider-rpm, .projector-rpm, .ride-roster-rpm, .instructor-cadence > strong, .instructor-zone)[data-zone],
+.cadence-gauge[data-zone] .cadence-value > strong { color: var(--zone-color); }
+.instructor-zone { margin-bottom: 9px; font-size: .85rem; font-weight: 750; }
 .cadence-gauge {
   width: min(205px, 65vw);
   aspect-ratio: 1;
@@ -218,7 +225,7 @@ label input:not([type=range], [type=radio]), select {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: conic-gradient(from 225deg, var(--acid) 0deg, #8dc750 var(--cadence-fill), #404636 var(--cadence-fill) 265deg, transparent 265deg);
+  background: conic-gradient(from 225deg, var(--zone-color, var(--acid)) 0deg var(--cadence-fill), #404636 var(--cadence-fill) 265deg, transparent 265deg);
   mask-image: radial-gradient(farthest-side, transparent calc(100% - 8px), #000 calc(100% - 7px));
 }
 .cadence-value { display: grid; justify-items: center; line-height: 1; }
@@ -226,9 +233,15 @@ label input:not([type=range], [type=radio]), select {
 .cadence-value > span { font-size: .74rem; color: var(--muted); font-weight: 750; letter-spacing: .14em; margin-top: 5px; }
 .cadence-pace {
   display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 5px 9px;
-  border-radius: 999px; background: #34392c; color: #d9decf; font-size: .79rem; font-weight: 720;
+  border-radius: 999px; background: #34392c; color: var(--zone-color, #d9decf); font-size: .79rem; font-weight: 720;
 }
-.cadence-pace[data-moving] { color: var(--acid); }
+.cadence-pace[hidden] { display: none; }
+.cadence-zones { margin-bottom: 12px; font-size: .84rem; }
+.cadence-zones summary { cursor: pointer; padding: 6px 0; }
+.cadence-zones ul { list-style: none; margin: 0; padding: 0; }
+.cadence-zones li { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; padding: 5px 0; }
+.cadence-zones small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.zone-swatch { width: 10px; height: 10px; border-radius: 50%; background: var(--zone-color); }
 .cadence-beat { display: flex; align-items: center; height: 12px; gap: 2px; }
 .cadence-beat i { width: 2px; height: 45%; border-radius: 2px; background: currentcolor; }
 .cadence-pace[data-moving] .cadence-beat i { animation: cadence-beat .75s ease-in-out infinite alternate; }
@@ -387,6 +400,8 @@ label input:not([type=range], [type=radio]), select {
 .game-option { display: grid; gap: 6px; margin-bottom: 12px; color: var(--muted); font-size: .86rem; }
 .game-option select { width: 100%; padding: 10px; border: 1px solid #464b5c; border-radius: 8px; background: #202331; color: #f4f7ff; font: inherit; }
 .game-instructions { margin: 0 0 12px; color: #b9c5da; font-size: .85rem; line-height: 1.4; }
+.include-instructor { display: flex; align-items: center; gap: 9px; min-height: 44px; margin-bottom: 8px; font-size: .9rem; cursor: pointer; }
+.include-instructor input { width: 17px; height: 17px; margin: 0; accent-color: var(--acid); }
 .defense-board .eyebrow { color: #6df6ed; }
 .defense-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .defense-level { text-transform: capitalize; }

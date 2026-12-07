@@ -4,7 +4,7 @@ import type { MotionState } from './types'
 type Sample = { time: number; axes: (number | null)[] }
 type MotionApi = typeof DeviceMotionEvent & { requestPermission?: () => Promise<string> }
 type CadenceReading = { rpm: number | null; signal: MotionState }
-type CadenceTracker = CadenceReading & { pendingJump: number }
+type CadenceTracker = CadenceReading & { pendingJump: number; lastTrackedAt?: number }
 
 const windowsMs = [2650, 3650, 4900, 5700]
 const updateMs = 350
@@ -12,6 +12,7 @@ const stepMs = 20
 const minLag = 20
 const maxLag = 110
 const stillnessMs = 3500
+const cadenceHoldMs = 5000
 
 function rms(values: number[]) {
   return Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length)
@@ -116,29 +117,34 @@ function isStill(samples: Sample[]) {
   const axes = end.axes.flatMap((_, index) => {
     const values = recent.map(sample => sample.axes[index])
     if (!values.every(value => value !== null)) return []
-    return [{ values, acceleration: index < 3 }]
+    return [{ values: values.sort((a, b) => a - b), noiseLimit: index < 3 ? .025 : .45 }]
   })
-  return axes.length > 0 && axes.every(({ values, acceleration }) => {
-    const min = Math.min(...values)
-    const max = Math.max(...values)
-    return acceleration ? max - min < .025 : max - min < .45 && Math.max(Math.abs(min), Math.abs(max)) < .6
+  return axes.length > 0 && axes.every(({ values, noiseLimit }) => {
+    // Isolated interruptions and a constant sensor offset should not look like pedaling.
+    const tail = Math.floor(values.length * .05)
+    return values[values.length - 1 - tail] - values[tail] < noiseLimit
   })
 }
 
 export function updateCadence(samples: Sample[], previous: CadenceTracker): CadenceTracker {
-  if (isStill(samples)) return { rpm: 0, signal: 'tracking', pendingJump: 0 }
+  const time = samples.at(-1)?.time
+  if (time === undefined) return { rpm: null, signal: 'waiting', pendingJump: 0 }
+  if (isStill(samples)) return { rpm: 0, signal: 'tracking', pendingJump: 0, lastTrackedAt: time }
 
-  const last = previous.rpm && previous.rpm > 0 ? previous.rpm : null
+  const lastTrackedAt = previous.lastTrackedAt ?? -Infinity
+  const held = time - lastTrackedAt < cadenceHoldMs ? previous.rpm : null
+  const last = held !== null && held > 0 ? held : null
   const candidate = estimateCadence(samples)
-  if (!candidate) return { rpm: last, signal: 'waiting', pendingJump: 0 }
+  if (!candidate) return { rpm: held, signal: 'waiting', pendingJump: 0, lastTrackedAt }
   const largeJump = last !== null && Math.abs(candidate - last) > 23
   if (largeJump && Math.abs(candidate - previous.pendingJump) > 12) {
-    return { rpm: last, signal: 'waiting', pendingJump: candidate }
+    return { rpm: last, signal: 'waiting', pendingJump: candidate, lastTrackedAt }
   }
   return {
     rpm: last === null ? candidate : last * .32 + candidate * .68,
     signal: 'tracking',
     pendingJump: candidate,
+    lastTrackedAt: time,
   }
 }
 
@@ -156,7 +162,7 @@ const signalLabels: Record<MotionState, string> = {
 
 export function cadenceStatus(signal: MotionState, rpm: number | null) {
   if (signal === 'tracking' && rpm === 0) return 'Stopped'
-  if (signal === 'waiting' && rpm !== null) return 'Last reading · finding rhythm'
+  if (signal === 'waiting' && rpm !== null && rpm > 0) return 'Last reading · finding rhythm'
   return signalLabels[signal]
 }
 
@@ -201,8 +207,14 @@ export function useMotionCadence() {
 
     function sample(event: DeviceMotionEvent) {
       const acceleration = event.accelerationIncludingGravity
+      const linearAcceleration = event.acceleration
       const rotation = event.rotationRate
-      const axes = [acceleration?.x, acceleration?.y, acceleration?.z, rotation?.alpha, rotation?.beta, rotation?.gamma].map(finite)
+      const axes = [
+        finite(acceleration?.x) ?? finite(linearAcceleration?.x),
+        finite(acceleration?.y) ?? finite(linearAcceleration?.y),
+        finite(acceleration?.z) ?? finite(linearAcceleration?.z),
+        finite(rotation?.alpha), finite(rotation?.beta), finite(rotation?.gamma),
+      ]
       if (axes.every(value => value === null)) return
       const time = performance.now()
       if (samples.length && time <= samples[samples.length - 1].time) return

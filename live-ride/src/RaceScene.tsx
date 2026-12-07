@@ -117,14 +117,14 @@ function drawTrack(ctx: CanvasRenderingContext2D) {
   for (let i = 0; i < 7; i++) {
     const x = i * 183 + 50
     ctx.shadowBlur = 17
-    ctx.shadowColor = '#ada8ff'
-    line(ctx, [[x, 27], [x + 47, 28]], '#ada8ff80', 3)
+    ctx.shadowColor = '#61caff'
+    line(ctx, [[x, 27], [x + 47, 28]], '#61caff80', 3)
   }
   ctx.shadowBlur = 0
 
   quadrilateral(ctx, [[0, 136], [width, 120], [width, 350], [0, 360]], '#212434')
-  quadrilateral(ctx, [[0, 150], [width, 134], [width, 224], [0, 250]], '#333649')
-  quadrilateral(ctx, [[0, 252], [width, 226], [width, 329], [0, 355]], '#292d42')
+  quadrilateral(ctx, [[0, 150], [width, 134], [width, 224], [0, 250]], '#2b4160')
+  quadrilateral(ctx, [[0, 252], [width, 226], [width, 329], [0, 355]], '#253852')
   line(ctx, [[0, 142], [width, 126]], '#a7adca', 2)
   line(ctx, [[0, 249], [width, 224]], '#a4a7ba95', 2)
   line(ctx, [[0, 357], [width, 330]], '#a7adca', 2)

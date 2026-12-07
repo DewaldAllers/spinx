@@ -62,7 +62,7 @@ function fire(defense, time) {
   })
 }
 
-function step(defense, riders, time, sampleLifetime) {
+function step(defense, { riders, instructor }, time, sampleLifetime) {
   if (time < defense.endsAt) {
     defense.wave = 1 + Math.floor((time - defense.startsAt) / 10_000)
     if (time >= defense.nextSpawnAt) {
@@ -78,7 +78,7 @@ function step(defense, riders, time, sampleLifetime) {
 
   let total = 0
   for (const id of defense.riderIds) {
-    const rider = riders.get(id)
+    const rider = id === instructor?.id ? instructor : riders.get(id)
     if (rider && time - rider.lastSample < sampleLifetime) total += rider.rpm
   }
   defense.cadence = Math.round(total / defense.riderIds.size)
@@ -114,7 +114,7 @@ export function advanceDefense(room, now, sampleLifetime, endEarly = false) {
   const until = Math.min(now, defense.endsAt)
   while (defense.tickAt + stepMs <= until && defense.shields > 0) {
     defense.tickAt += stepMs
-    step(defense, room.riders, defense.tickAt, sampleLifetime)
+    step(defense, room, defense.tickAt, sampleLifetime)
   }
   if (!defense.shields || endEarly || now >= defense.endsAt) {
     defense.status = 'finished'

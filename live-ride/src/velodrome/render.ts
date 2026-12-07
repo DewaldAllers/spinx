@@ -15,8 +15,8 @@ export type RaceFrame = {
 type Markers = Record<TeamId, HTMLElement>
 
 function light(scene: THREE.Scene) {
-  scene.add(new THREE.HemisphereLight('#e2f2ff', '#71586e', 1.8))
-  const key = new THREE.DirectionalLight('#fff1d6', 2.35)
+  scene.add(new THREE.HemisphereLight('#e2f2ff', '#4a5d7d', 1.8))
+  const key = new THREE.DirectionalLight('#e1f3ff', 2.35)
   key.position.set(-15, 28, -13)
   const rim = new THREE.DirectionalLight('#a8b5ff', 1.5)
   rim.position.set(29, 14, 22)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { api } from './api'
+import { cadenceZone } from './cadenceZones'
 import type { ClassComment, ClassSession, RiderSession, Room } from './types'
 
 const cheers = [
@@ -73,12 +74,14 @@ export function InstructorComments({ room, hostId, connected }: { room: Room; ho
   </section>
 }
 
-export function RiderSocial({ room, session, connected }: {
+export function RiderSocial({ room, session, connected, game }: {
   room: Room
   session: RiderSession
   connected: boolean
+  game: ReactNode
 }) {
-  const [view, setView] = useState<'riders' | 'comments'>('riders')
+  const [selected, setView] = useState<'riders' | 'comments' | 'game'>('riders')
+  const view = selected === 'game' && !game ? 'riders' : selected
   const { post, posting, error } = useClassActivity(room.code, session, connected)
   const [lastRead, setLastRead] = useState<string>()
   const comments = room.comments ?? noComments
@@ -100,22 +103,23 @@ export function RiderSocial({ room, session, connected }: {
         <button type="button" aria-pressed={view === 'comments'} onClick={() => setView('comments')}>
           Comments{newest && newest !== lastRead && view !== 'comments' && <span className="comment-dot" aria-label="New comments" />}
         </button>
+        {game && <button type="button" aria-pressed={view === 'game'} onClick={() => setView('game')}>Live game</button>}
       </div>
       <div className="ride-cheers" role="group" aria-label="Cheer for the class">
         {cheers.map(({ emoji, label }) => <button key={label} type="button" aria-label={'Send ' + label.toLowerCase()} disabled={posting || !connected} onClick={() => void post('reaction', emoji)}>{emoji}</button>)}
       </div>
     </div>
     {error && <p className="error" role="alert">{error}</p>}
-    {view === 'riders' ? <ul className="ride-roster" aria-label="Riders in this class">
+    {view === 'game' ? game : view === 'riders' ? <ul className="ride-roster" aria-label="Riders in this class">
       {room.instructorCadence?.rpm != null && <li className="ride-roster-instructor">
         <span className="ride-avatar" aria-hidden="true">{room.hostName.slice(0, 1).toUpperCase()}</span>
         <div className="ride-roster-name"><b>{room.hostName}</b><small>Instructor</small></div>
-        <div className="ride-roster-rpm">{room.instructorCadence.rpm} <small>RPM</small></div>
+        <div className="ride-roster-rpm" data-zone={cadenceZone(room.instructorCadence.rpm)?.id}>{room.instructorCadence.rpm} <small>RPM</small></div>
       </li>}
       {roster.map(rider => <li key={rider.id} data-own={rider.id === session.riderId || undefined}>
         <span className="ride-avatar" style={{ backgroundColor: rider.color }} aria-hidden="true">{rider.name.slice(0, 1).toUpperCase()}</span>
         <div className="ride-roster-name"><b>{rider.name}</b>{rider.id === session.riderId && <small>You</small>}</div>
-        <div className="ride-roster-rpm">{rider.reading ?? '—'} <small>RPM</small></div>
+        <div className="ride-roster-rpm" data-zone={cadenceZone(rider.reading)?.id}>{rider.reading ?? '—'} <small>RPM</small></div>
       </li>)}
     </ul> : <>
       <ClassComments comments={comments} riderId={session.riderId} />

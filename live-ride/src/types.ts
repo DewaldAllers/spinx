@@ -27,10 +27,11 @@ export type TimedActivity = {
 export type Race = TimedActivity & {
   teams: { id: TeamId; size: number; score: number }[]
   winner: TeamId | 'tie' | null
+  instructorTeam?: TeamId | null
 }
 
 export type DefenseDifficulty = 'easy' | 'medium' | 'hard'
-export type CommandValue = string | number | { duration: number; difficulty: DefenseDifficulty }
+export type CommandValue = string | number | { duration: number; difficulty?: DefenseDifficulty; includeInstructor?: boolean }
 
 export type DefenseRound = TimedActivity & {
   difficulty?: DefenseDifficulty
@@ -59,7 +60,8 @@ export type Room = {
   mode: Mode
   riders: Rider[]
   riderLimit?: number
-  instructorCadence?: { rpm: number | null } | null
+  instructorCadence?: { rpm: number | null; live?: boolean } | null
+  instructorInGame?: boolean
   race: Race | null
   defense?: DefenseRound | null
   defenseDifficulties?: DefenseDifficulty[]

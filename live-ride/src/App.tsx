@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 import { api, subscribeToRoom } from './api'
+import studioLogo from './assets/spinx-studio-transparent.png'
 import { cadenceStatus, useMotionCadence } from './cadence'
+import { cadenceZone, cadenceZones } from './cadenceZones'
 import { DefenseBoard } from './DefenseBoard'
 import { RaceVelodrome } from './RaceVelodrome'
 import { InstructorComments, RiderSocial } from './RiderSocial'
@@ -73,17 +75,29 @@ function link(view: View, code: string) {
 }
 
 function Logo() {
-  return <span className="logo"><span className="logo-mark">S</span><span>SPINX</span><em>LIVE</em></span>
+  return <span className="logo">
+    <span className="studio-logo-art compact-logo"><img src={studioLogo} alt="SpinX Studio" /></span>
+    <em>LIVE</em>
+  </span>
 }
 
 function Header({ code }: { code?: string }) {
   return <header className="topbar">
-    <a href={route('home')} className="brand"><Logo /></a>
+    <a href={route('home')} className="brand" aria-label="SpinX Live home"><Logo /></a>
     {code && <span className="room-pill"><span className="live-dot" /> Class {code}</span>}
   </header>
 }
 
+async function openClass(instructor: string, title: string, mode: Mode) {
+  const session = await api.createRoom(instructor, title, mode)
+  localStorage.setItem('host:' + session.room.code, session.hostId)
+  localStorage.setItem('last-host-class', session.room.code)
+  return session
+}
+
 function Home() {
+  const [startingDemo, setStartingDemo] = useState(false)
+  const [demoError, setDemoError] = useState('')
   const [resumeCode, setResumeCode] = useState<string>()
   useEffect(() => {
     const code = localStorage.getItem('last-host-class')
@@ -94,19 +108,42 @@ function Home() {
     }).catch(() => {})
     return () => { active = false }
   }, [])
+  async function launchDemo() {
+    if (startingDemo) return
+    setStartingDemo(true)
+    setDemoError('')
+    try {
+      const { room, hostId } = await openClass('Studio coach', 'Sunset Circuit', 'demo')
+      setResumeCode(room.code)
+      await api.command(room.code, hostId, 'addDemo')
+      location.hash = route('host', room.code)
+    } catch (failure) {
+      setDemoError((failure as Error).message)
+    } finally {
+      setStartingDemo(false)
+    }
+  }
   return <main className="home-shell">
     <nav><Logo /><InstallButton /></nav>
     <section className="hero">
       <div className="hero-copy">
-        <h1>Ride harder.<br /><span>Move together.</span></h1>
-        <p>Open a class, put it on the studio screen, and race with your crew.</p>
-        <div className="hero-actions">
-          <a className="primary large" href={route('create')}>Host a class</a>
-          <a className="secondary large" href={route('join')}>Join with a code</a>
-          {resumeCode && <a className="secondary large" href={route('host', resumeCode)}>Resume class {resumeCode}</a>}
-        </div>
+        <p className="eyebrow">INDOOR CYCLING STUDIO</p>
+        <h1>Ride as<br /><span>one.</span></h1>
+        <p>Live cadence, team racing and arcade rounds powered by your pedals.</p>
+      </div>
+      <div className="studio-logo-art hero-logo">
+        <img src={studioLogo} alt="SpinX Studio. Pedal, connect, belong." />
       </div>
     </section>
+    <div className="entry-grid">
+      <a className="entry-card" href={route('create')}><span className="eyebrow">INSTRUCTOR</span><strong>Host a class</strong><span>Set up your ride and lead the room.</span><i aria-hidden="true">+</i></a>
+      <a className="entry-card" href={route('join')}><span className="eyebrow">RIDER</span><strong>Join with a code</strong><span>Enter the four characters from your studio.</span><i className="code-icon" aria-hidden="true">#</i></a>
+    </div>
+    <div className="home-tools">
+      {resumeCode && <a className="secondary" href={route('host', resumeCode)}>Resume class {resumeCode}</a>}
+      <button className="demo-link" onClick={launchDemo} disabled={startingDemo}>{startingDemo ? 'Opening studio…' : 'Try a class with demo riders'}</button>
+    </div>
+    {demoError && <p role="alert" className="error">{demoError}</p>}
   </main>
 }
 
@@ -123,9 +160,7 @@ function CreateRoom() {
     setBusy(true)
     setError('')
     try {
-      const { room, hostId } = await api.createRoom(name.trim(), title.trim(), mode)
-      localStorage.setItem('host:' + room.code, hostId)
-      localStorage.setItem('last-host-class', room.code)
+      const { room } = await openClass(name.trim(), title.trim(), mode)
       location.hash = route('host', room.code)
     } catch (failure) {
       setError((failure as Error).message)
@@ -135,7 +170,7 @@ function CreateRoom() {
 
   return <><Header /><main className="form-shell">
     <form className="form-card" onSubmit={create}>
-      <h2>Host a class</h2>
+      <p className="eyebrow">INSTRUCTOR</p><h2>Host a class</h2>
       <label>Instructor name<input required value={name} onChange={event => setName(event.target.value)} maxLength={30} /></label>
       <label>Class name<input required value={title} onChange={event => setTitle(event.target.value)} maxLength={50} /></label>
       <label>Cadence source<select value={mode} onChange={event => setMode(event.target.value as Mode)}>
@@ -180,7 +215,7 @@ function JoinRoom({ initialCode }: { initialCode?: string }) {
 
   return <><Header /><main className="form-shell">
     <form className="form-card" onSubmit={join}>
-      <h2>Join your class</h2>
+      <p className="eyebrow">RIDER CHECK-IN</p><h2>Join your class</h2>
       <label>Class code<input className="code-input" value={code} onChange={event => setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4))} placeholder="AB12" autoComplete="off" required /></label>
       <label>Rider name<input value={name} onChange={event => setName(event.target.value)} maxLength={24} required /></label>
       {error && <div className="error" role="alert">{error}</div>}
@@ -203,17 +238,7 @@ function useRoom(code: string) {
     })
     const unsubscribe = subscribeToRoom(code, snapshot => {
       receivedLive = true
-      setRoom(previous => {
-        if (!previous || snapshot.mode !== 'motion' || snapshot.endedAt) return snapshot
-        const oldRiders = new Map(previous.riders.map(rider => [rider.id, rider]))
-        const riders = snapshot.riders.map(rider => {
-          if (!rider.connected || rider.signal !== 'waiting') return rider
-          const last = oldRiders.get(rider.id)
-          const lastCadence = last?.rpm || last?.lastCadence
-          return lastCadence ? { ...rider, lastCadence } : rider
-        })
-        return { ...snapshot, riders }
-      })
+      setRoom(snapshot)
       setError('')
     }, setConnected)
     return () => {
@@ -260,7 +285,8 @@ function RaceBoard({ room, scene = false, projector = false }: { room: Room; sce
   const maxScore = Math.max(1, ...race.teams.map(team => team.score))
   const liveCadence = (team: TeamId) => {
     const size = race.teams.find(entry => entry.id === team)?.size ?? 1
-    const total = room.riders.reduce((sum, rider) => sum + (rider.team === team ? rider.rpm : 0), 0)
+    const instructorRpm = race.instructorTeam === team && room.instructorCadence?.live ? room.instructorCadence.rpm ?? 0 : 0
+    const total = room.riders.reduce((sum, rider) => sum + (rider.team === team ? rider.rpm : 0), instructorRpm)
     return Math.round(total / size)
   }
   const cadence = { volt: liveCadence('volt'), flare: liveCadence('flare') }
@@ -269,7 +295,7 @@ function RaceBoard({ room, scene = false, projector = false }: { room: Room; sce
   return <section className={'race-board' + (projector ? ' projector-stage' : '')}>
     <div className="race-heading">
       <div>
-        {!projector && <p className="eyebrow">TEAM RACE</p>}
+        <p className="eyebrow">TEAM RACE</p>
         <h2>{race.status === 'finished' ? raceResult(race) : race.status === 'countdown' ? 'Get ready' : 'Race in progress'}</h2>
         {race.status === 'running' && <p className="race-lead">
           {lead > 0 ? <><b className={first.id}>{teamNames[first.id]}</b> leads by {lead.toFixed(1)} turns per rider</> : 'Teams are level'}
@@ -277,7 +303,9 @@ function RaceBoard({ room, scene = false, projector = false }: { room: Room; sce
       </div>
       {race.status !== 'finished' && <div className="display-clock"><b>{timeLeft(race, room.serverNow)}</b><span>SECONDS</span></div>}
     </div>
-    {scene && <RaceVelodrome race={race} serverNow={room.serverNow} cadence={cadence} />}
+    {scene && <div className="game-stage"><RaceVelodrome race={race} serverNow={room.serverNow} cadence={cadence} />
+      {race.status !== 'running' && <div className="stage-signal"><span>{race.status === 'countdown' ? 'STARTING GRID' : 'FINISH LINE'}</span><strong>{race.status === 'countdown' ? timeLeft(race, room.serverNow) : raceResult(race)}</strong></div>}
+    </div>}
     <div className="team-grid">
       {race.teams.map(team => <div className={'team-card ' + team.id} key={team.id} data-winner={race.winner === team.id || undefined}>
         <div className="team-title"><h3>{teamNames[team.id]}</h3>{!projector && <span>{team.size} {team.size === 1 ? 'rider' : 'riders'}</span>}</div>
@@ -310,7 +338,7 @@ function RiderList({ room }: { room: Room }) {
           {rider.connected ? status : 'Disconnected'}
           {rider.connected && raceInProgress && rider.team && ' · ' + teamNames[rider.team]}
         </small></span>
-        <span className="rider-rpm">{rpm ?? '—'} <small>RPM</small></span>
+        <span className="rider-rpm" data-zone={cadenceZone(rpm)?.id}>{rpm ?? '—'} <small>RPM</small></span>
       </li>
     })}
   </ul>
@@ -320,6 +348,7 @@ function RoomControls({ room, hostId, connected }: { room: Room; hostId: string;
   const [game, setGame] = useState<'race' | 'defense'>('race')
   const [duration, setDuration] = useState(60)
   const [difficulty, setDifficulty] = useState<DefenseDifficulty>('medium')
+  const [includeInstructor, setIncludeInstructor] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const race = room.race && room.race.status !== 'finished' ? room.race : null
@@ -331,7 +360,9 @@ function RoomControls({ room, hostId, connected }: { room: Room; hostId: string;
   const difficulties = room.defenseDifficulties
   const riderCount = room.riders.filter(rider => rider.connected).length
   const minRiders = isDefense ? 1 : 2
-  const demoSpots = Math.max(0, (room.riderLimit ?? 8) - riderCount)
+  const canIncludeInstructor = room.instructorInGame !== undefined
+  const participants = riderCount + Number(canIncludeInstructor && includeInstructor)
+  const demoSpots = Math.max(0, (room.riderLimit ?? 9) - riderCount)
 
   async function command(name: string, value?: CommandValue) {
     if (busy) return
@@ -348,12 +379,17 @@ function RoomControls({ room, hostId, connected }: { room: Room; hostId: string;
 
   return <div className="control-stack">
     <section className="panel">
-      <div className="panel-title"><h3>{canChooseGame ? 'Games' : 'Team race'}</h3><span className="race-flag" aria-hidden="true" /></div>
-      {canChooseGame && <label className="game-option">Game
-        <select value={selectedGame} disabled={!!active || busy} onChange={event => setGame(event.target.value === 'defense' ? 'defense' : 'race')}>
-          <option value="race">Team race</option>
-          <option value="defense">Orbit Defense</option>
-        </select>
+      <div className="panel-title"><h3>{canChooseGame ? 'Game controls' : 'Team race'}</h3><span className="race-flag" aria-hidden="true" /></div>
+      {canChooseGame && <div className="game-picker" role="group" aria-label="Game">
+        {(['race', 'defense'] as const).map(id => <button type="button" key={id} className={'game-choice ' + id}
+          aria-pressed={selectedGame === id} disabled={!!active || busy} onClick={() => setGame(id)}>
+          <i aria-hidden="true" /><span>{id === 'race' ? 'Team Race' : 'Orbit Defense'}</span>
+        </button>)}
+      </div>}
+      {canIncludeInstructor && <label className="include-instructor">
+        <input type="checkbox" checked={active ? room.instructorInGame : includeInstructor} disabled={!!active || busy}
+          onChange={event => setIncludeInstructor(event.target.checked)} />
+        <span>Include instructor</span>
       </label>}
       {active ? <button className="danger wide" disabled={busy || !connected} onClick={() => command(isDefense ? 'stopDefense' : 'stopRace')}>
         {active.status === 'countdown' ? 'Cancel countdown' : isDefense ? 'End round' : 'End race'}
@@ -373,11 +409,12 @@ function RoomControls({ room, hostId, connected }: { room: Room; hostId: string;
             <span>{seconds === 120 ? '2 min' : seconds + ' sec'}</span>
           </label>)}
         </fieldset>
-        <button className="primary wide" disabled={busy || !connected || riderCount < minRiders} onClick={() =>
-          command(isDefense ? 'startDefense' : 'startRace', isDefense && difficulties?.length ? { duration, difficulty } : duration)}>
+        <button className="primary wide" disabled={busy || !connected || participants < minRiders} onClick={() =>
+          command(isDefense ? 'startDefense' : 'startRace', canIncludeInstructor || (isDefense && difficulties?.length)
+            ? { duration, difficulty: isDefense ? difficulty : undefined, includeInstructor } : duration)}>
           {isDefense ? 'Start Orbit Defense' : 'Start race'}
         </button>
-        {riderCount < minRiders && <p className="muted">{isDefense ? 'Start with at least one connected rider.' : 'Start with at least two connected riders.'}</p>}
+        {participants < minRiders && <p className="muted">{isDefense ? 'At least one participant is needed.' : 'At least two participants are needed.'}</p>}
       </>}
       {room.mode === 'demo' && demoSpots > 0 &&
         <button className="secondary wide add-demo" disabled={busy || !connected || !!active} onClick={() => command('addDemo')}>
@@ -469,7 +506,7 @@ function HostRoom({ code }: { code: string }) {
       <div><p className="eyebrow">INSTRUCTOR</p><h1>Studio control</h1></div>
       <div className="session-actions">
         {room.endedAt ? <a className="primary" href={route('create')}>Host another class</a> : <EndClassButton code={code} hostId={hostId} connected={connected} />}
-        <a className="secondary" href={route('display', code)} target="_blank" rel="noopener">Open projector view <span aria-hidden="true">↗</span></a>
+        <a className="secondary" href={route('display', code)} target="_blank" rel="noopener">Open projector</a>
       </div>
     </div>
     <section className="session-head">
@@ -488,7 +525,7 @@ function HostRoom({ code }: { code: string }) {
           <h3>Class ended</h3>
           <p>{riderCount} {riderCount === 1 ? 'rider' : 'riders'} at the close of class.</p>
         </section> : <section className="panel roster-panel">
-          <div className="panel-title"><h3>Live riders</h3><span className="count-pill">{riderCount} / {room.riderLimit ?? 8} riders</span></div>
+          <div className="panel-title"><h3>Live riders</h3><span className="count-pill">{riderCount} / {room.riderLimit ?? 9} riders</span></div>
           {room.mode === 'motion' && <p className="muted">{trackingCount} with live cadence · Riders can enable phone motion before or during class.</p>}
           <RiderList room={room} />
           <ShareLinks code={code} />
@@ -550,10 +587,13 @@ function InstructorCadence({ room, hostId }: { room: Room; hostId: string }) {
   const demo = room.mode === 'demo'
   const signal = demo ? (demoOn ? 'tracking' : 'off') : motion.signal
   const rpm = demo ? (demoOn ? demoRpm : null) : motion.rpm
+  const zone = cadenceZone(rpm)
+  const team = room.race?.status !== 'finished' ? room.race?.instructorTeam : null
   useCadenceBroadcast(room.code, { hostId }, signal === 'tracking' ? rpm ?? 0 : 0, signal)
   return <section className="panel instructor-cadence">
-    <div className="panel-title"><h3>My cadence</h3><span className="count-pill">Instructor</span></div>
-    <strong>{rpm ?? '—'} <small>RPM</small></strong>
+    <div className="panel-title"><h3>My cadence</h3><span className="count-pill">{team ? 'Team ' + teamNames[team] : 'Instructor'}</span></div>
+    <strong data-zone={zone?.id}>{rpm ?? '—'} <small>RPM</small></strong>
+    {zone && <span className="instructor-zone" data-zone={zone.id}>{zone.label}</span>}
     {demo && demoOn && <label>Demo cadence<input type="range" min={0} max={150} value={demoRpm} onChange={event => setDemoRpm(Number(event.target.value))} /></label>}
     {motion.error && <p className="error" role="alert">{motion.error}</p>}
     {motion.signal === 'no-data' && <p className="muted">No readings arrived. Check motion access on this device.</p>}
@@ -571,7 +611,8 @@ function RiderControls({ room, rider, session, showRace }: { room: Room; rider: 
   const demo = room.mode === 'demo'
   const cadence = demo ? demoRpm : motion.rpm
   const measured = demo ? demoRpm : motion.signal === 'tracking' ? motion.rpm ?? 0 : 0
-  const pace = cadence === null ? 'Ready' : cadence === 0 ? 'Paused' : cadence < 60 ? 'Easy' : cadence < 90 ? 'Steady' : cadence < 110 ? 'Fast' : 'Sprint'
+  const zone = cadenceZone(cadence)
+  const pace = cadence === 0 ? 'Stopped' : zone?.label
   const classRiders = room.riders.filter(other => other.id !== rider.id && other.connected && other.rpm > 0 && (demo || other.signal === 'tracking'))
   const classPace = classRiders.length ? Math.round(classRiders.reduce((sum, other) => sum + other.rpm, 0) / classRiders.length) : null
   useEffect(() => { setPeak(previous => Math.max(previous, measured)) }, [measured])
@@ -585,12 +626,12 @@ function RiderControls({ room, rider, session, showRace }: { room: Room; rider: 
         <span>YOUR CADENCE</span>
         {demo && <span className="count-pill">Demo</span>}
       </div>
-      <div className="cadence-gauge" style={{ '--cadence-fill': Math.min(150, cadence ?? 0) / 150 * 265 + 'deg' } as CSSProperties}>
+      <div className="cadence-gauge" data-zone={zone?.id} style={{ '--cadence-fill': Math.min(150, cadence ?? 0) / 150 * 265 + 'deg' } as CSSProperties}>
         <div className="cadence-value">
           <strong>{cadence ?? '—'}</strong>
           <span>RPM</span>
-          <div className="cadence-pace" data-moving={measured > 0 || undefined}>
-            <span className="cadence-beat" aria-hidden="true"><i /><i /><i /><i /></span>
+          <div className="cadence-pace" data-moving={measured > 0 || undefined} hidden={!pace}>
+            {zone && <span className="cadence-beat" aria-hidden="true"><i /><i /><i /><i /></span>}
             {pace}
           </div>
         </div>
@@ -599,6 +640,12 @@ function RiderControls({ room, rider, session, showRace }: { room: Room; rider: 
         <div><dt>My peak</dt><dd>{peak || '—'} <small>RPM</small></dd></div>
         <div><dt>Other riders’ average</dt><dd>{classPace ?? '—'} <small>RPM</small></dd></div>
       </dl>
+      <details className="cadence-zones">
+        <summary>Cadence zones</summary>
+        <ul>{cadenceZones.map(zone => <li key={zone.id} data-zone={zone.id}>
+          <span className="zone-swatch" aria-hidden="true" />{zone.label}<small>{zone.range}</small>
+        </li>)}</ul>
+      </details>
       {demo ? <>
         <label htmlFor="demo-rpm">Demo effort</label>
         <input id="demo-rpm" type="range" min={0} max={150} value={demoRpm} onChange={event => setDemoRpm(Number(event.target.value))} />
@@ -637,10 +684,11 @@ function RiderRoom({ code }: { code: string }) {
       <a className="secondary" href={route('join')}>Join another class</a>
     </section> : <>
       <RiderControls room={room} rider={rider} session={session} showRace={showRace} />
-      <RiderSocial room={room} session={session} connected={connected} />
+      <RiderSocial room={room} session={session} connected={connected}
+        game={showRace ? <RaceBoard room={room} /> : showDefense ? <DefenseBoard round={showDefense} serverNow={room.serverNow} /> : null} />
     </>}
-    {showRace && <RaceBoard room={room} />}
-    {showDefense && <DefenseBoard round={showDefense} serverNow={room.serverNow} />}
+    {room.endedAt && showRace && <RaceBoard room={room} />}
+    {room.endedAt && showDefense && <DefenseBoard round={showDefense} serverNow={room.serverNow} />}
     <Reaction room={room} />
   </main></>
 }
@@ -648,19 +696,23 @@ function RiderRoom({ code }: { code: string }) {
 function ProjectorCadence({ room }: { room: Room }) {
   const riders = room.riders.filter(rider => rider.connected).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   const duringRace = room.race && room.race.status !== 'finished'
+  const instructorTeam = duringRace ? room.race?.instructorTeam : null
   return <section className="panel studio-roster">
-    <div className="panel-title"><h2>Live cadence</h2><span className="count-pill">{riders.length + 1} / {(room.riderLimit ?? 8) + 1}</span></div>
+    <div className="panel-title"><h2>Live cadence</h2><span className="count-pill">{riders.length + 1} / {(room.riderLimit ?? 9) + 1}</span></div>
     <ul className="projector-riders">
       <li className="projector-instructor">
-        <span className="projector-name"><b>{room.hostName}</b><small>Instructor</small></span>
-        <span className="projector-rpm">{room.instructorCadence?.rpm ?? '—'} <small>RPM</small></span>
+        <span className="projector-name"><b>{room.hostName}</b><small className={instructorTeam ?? ''}>{instructorTeam ? 'Instructor · ' + teamNames[instructorTeam] : 'Instructor'}</small></span>
+        <span className="projector-rpm" data-zone={cadenceZone(room.instructorCadence?.rpm)?.id}>{room.instructorCadence?.rpm ?? '—'} <small>RPM</small></span>
       </li>
-      {riders.map(rider => <li key={rider.id} style={{ borderLeftColor: rider.color }}>
-        <span className="projector-name"><b>{rider.name}</b>
-          {duringRace && rider.team && <small className={rider.team}>{teamNames[rider.team]}</small>}
-        </span>
-        <span className="projector-rpm">{(room.mode === 'demo' || rider.signal === 'tracking' ? rider.rpm : rider.lastCadence) ?? '—'} <small>RPM</small></span>
-      </li>)}
+      {riders.map(rider => {
+        const rpm = room.mode === 'demo' || rider.signal === 'tracking' ? rider.rpm : rider.lastCadence
+        return <li key={rider.id} style={{ borderLeftColor: rider.color }}>
+          <span className="projector-name"><b>{rider.name}</b>
+            {duringRace && rider.team && <small className={rider.team}>{teamNames[rider.team]}</small>}
+          </span>
+          <span className="projector-rpm" data-zone={cadenceZone(rpm)?.id}>{rpm ?? '—'} <small>RPM</small></span>
+        </li>
+      })}
     </ul>
   </section>
 }
@@ -679,6 +731,12 @@ function StudioDisplay({ code }: { code: string }) {
   const { room, error, connected } = useRoom(code)
   const { showRace, showDefense } = useVisibleGames(room)
   const showGame = showRace || !!showDefense
+  const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement)
+  useEffect(() => {
+    const sync = () => setFullscreen(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key.toLowerCase() === 'f' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -693,6 +751,11 @@ function StudioDisplay({ code }: { code: string }) {
   return <main className={'studio' + (showGame ? ' studio-race-active' : '')} onDoubleClick={toggleProjectorFullscreen}>
     <header className="studio-bar">
       <Logo />
+      {!room.endedAt && <span className="screen-code">Class code <b>{code}</b></span>}
+      {document.fullscreenEnabled && <button className="screen-toggle" aria-label={fullscreen ? 'Exit full screen' : 'Enter full screen'}
+        title={fullscreen ? 'Exit full screen (F)' : 'Full screen (F)'} onDoubleClick={event => event.stopPropagation()} onClick={toggleProjectorFullscreen}>
+        <span aria-hidden="true">⛶</span>
+      </button>}
       {showGame && <h1 className="studio-race-title">{room.title}</h1>}
       {!connected && !room.endedAt && <span className="count-pill" role="status">Connection interrupted</span>}
     </header>
