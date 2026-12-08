@@ -1,4 +1,5 @@
 type Point = [number, number]
+type Pace = ReturnType<typeof relayPace>
 
 export const laneWidth = 460
 export const laneHeight = 196
@@ -40,6 +41,15 @@ function ease(value: number) {
   return value * value * (3 - 2 * value)
 }
 
+export function relayPace(rpm: number) {
+  const motion = ease(Math.min(1, rpm / 45))
+  const sprint = ease(Math.max(0, Math.min(1, (rpm - 60) / 95)))
+  const stride = mix(20, 31, sprint)
+  const stance = mix(.44, .33, sprint)
+  const cyclesPerSecond = rpm / 66
+  return { motion, sprint, stride, stance, cyclesPerSecond, trackSpeed: cyclesPerSecond * stride * 2 * motion / stance }
+}
+
 function jointFromFoot(hip: Point, foot: Point): Point {
   const dx = foot[0] - hip[0]
   const dy = foot[1] - hip[1]
@@ -49,20 +59,23 @@ function jointFromFoot(hip: Point, foot: Point): Point {
   return [hip[0] + (dx * half + dy * bend) / distance, hip[1] + (dy * half - dx * bend) / distance]
 }
 
-function legStep(phase: number, amount: number, far: boolean): { heel: Point; toe: Point } {
+function legStep(phase: number, { motion, sprint, stride, stance }: Pace, far: boolean): { heel: Point; toe: Point } {
   const step = ((phase / cycle + (far ? .5 : 0)) % 1 + 1) % 1
-  const stance = .45
   const swing = Math.max(0, (step - stance) / (1 - stance))
-  const lift = Math.sin(swing * Math.PI)
-  const x = step < stance ? mix(27, -27, step / stance) : mix(-27, 27, ease(swing))
-  const heel: Point = [mix(far ? -11 : 10, x, amount), -5 - lift * 24 * amount]
-  return { heel, toe: [heel[0] + 11, heel[1] + 2 + lift * 6 * amount] }
+  const recovery = Math.sin(swing ** .8 * Math.PI)
+  const push = ease(Math.max(0, Math.min(1, (step / stance - .67) / .33))) * (1 - ease(swing))
+  const x = step < stance ? mix(stride, -stride, step / stance) : mix(-stride, stride, ease(swing))
+  const heel: Point = [mix(far ? -11 : 10, x, motion), -5 - (recovery * mix(19, 34, sprint) + push * 7) * motion]
+  const pitch = (push * .72 + recovery * .25) * motion
+  return { heel, toe: [heel[0] + 11 * Math.cos(pitch), heel[1] + 2 + 9 * Math.sin(pitch)] }
 }
 
-function armPose(shoulder: Point, phase: number, amount: number, far: boolean, reach: number): { elbow: Point; hand: Point } {
-  const swing = -Math.cos(phase + (far ? Math.PI : 0)) * amount
-  const elbow: Point = [shoulder[0] - 7 + swing * 21, shoulder[1] + 23 - Math.abs(swing) * 6]
-  const hand: Point = [elbow[0] + 16 + swing * 3, elbow[1] - 11 - swing * 5]
+function armPose(shoulder: Point, phase: number, { motion, sprint }: Pace, far: boolean, reach: number): { elbow: Point; hand: Point } {
+  const swing = -Math.cos(phase + .15 + (far ? Math.PI : 0)) * motion
+  const upper = -.27 + swing * mix(.64, .92, sprint)
+  const lower = upper + mix(1.75, 1.95, motion)
+  const elbow: Point = [shoulder[0] + Math.sin(upper) * 22, shoulder[1] + Math.cos(upper) * 22]
+  const hand: Point = [elbow[0] + Math.sin(lower) * 18, elbow[1] + Math.cos(lower) * 18]
   if (reach > 0) {
     return { elbow: [mix(elbow[0], shoulder[0] + 22, reach), mix(elbow[1], shoulder[1] + 6, reach)],
       hand: [mix(hand[0], shoulder[0] + 43, reach), mix(hand[1], shoulder[1] + 5, reach)] }
@@ -74,18 +87,19 @@ function armPose(shoulder: Point, phase: number, amount: number, far: boolean, r
   return { elbow, hand }
 }
 
-function drawRunner(ctx: CanvasRenderingContext2D, x: number, phase: number, amount: number, kit: string, alpha: number, reach = 0): Point {
+function drawRunner(ctx: CanvasRenderingContext2D, x: number, phase: number, pace: Pace, kit: string, alpha: number, reach = 0): Point {
   ctx.save()
   ctx.globalAlpha *= alpha
   ctx.translate(x, trackY)
   ellipse(ctx, 0, 1, 36, 5, '#03081799')
-  const bounce = (Math.cos(phase * 2) - 1) * 2.9 * amount
-  const hip: Point = [0, -52 + bounce]
-  const shoulder: Point = [4 + amount * 10, -86 + bounce]
-  const nearArm = armPose(shoulder, phase, amount, false, reach)
+  const { motion, sprint } = pace
+  const bounce = (Math.cos((phase + .22) * 2) - 1) * mix(.9, 2.2, sprint) * motion
+  const hip: Point = [Math.sin(phase * 2) * motion, -50 + bounce]
+  const shoulder: Point = [hip[0] + 4 + motion * mix(5, 15, sprint), -84 + bounce + sprint * 3]
+  const nearArm = armPose(shoulder, phase, pace, false, reach)
 
   function drawLeg(far: boolean) {
-    const { heel, toe } = legStep(phase, amount, far)
+    const { heel, toe } = legStep(phase, pace, far)
     const knee = jointFromFoot(hip, heel)
     const thigh: Point = [mix(hip[0], knee[0], .57), mix(hip[1], knee[1], .57)]
     const skin = far ? '#9b675e' : '#dc9c78'
@@ -97,7 +111,7 @@ function drawRunner(ctx: CanvasRenderingContext2D, x: number, phase: number, amo
     if (!far) stroke(ctx, [[toe[0] - 5, toe[1] - 1], toe], kit, 2)
   }
 
-  const farArm = armPose(shoulder, phase, amount, true, 0)
+  const farArm = armPose(shoulder, phase, pace, true, 0)
   stroke(ctx, [shoulder, farArm.elbow, farArm.hand], '#9b675e', 7)
   drawLeg(true)
   drawLeg(false)
@@ -170,27 +184,38 @@ export function relayBackdrop() {
   return canvas
 }
 
-export function drawRelayLane(ctx: CanvasRenderingContext2D, backdrop: HTMLCanvasElement, color: string, travel: number, phase: number, rpm: number, handoff: number) {
-  ctx.drawImage(backdrop, 0, 0)
-  const drift = travel % 78
-  for (let x = -78 - drift; x < laneWidth; x += 78) {
-    stroke(ctx, [[x, 93], [x + 43, 93]], '#6faecc65', 2)
-    stroke(ctx, [[x, 138], [x + 35, 138]], '#c6e6f859', 2)
-    stroke(ctx, [[x - 12, 173], [x + 29, 173]], '#c6e6f859', 2)
+export function drawRelayLane(ctx: CanvasRenderingContext2D, backdrop: HTMLCanvasElement, color: string, travel: number, phase: number, pace: Pace, handoff: number) {
+  const panorama = travel * .105 % laneWidth
+  ctx.drawImage(backdrop, -panorama, 0)
+  ctx.drawImage(backdrop, laneWidth - panorama, 0)
+  for (const [y, spacing, depth, length, shade] of [
+    [93, 72, .28, 38, '#6faecc65'], [138, 78, .86, 29, '#c6e6f859'], [173, 93, 1.2, 42, '#c6e6f88'],
+  ] as const) {
+    for (let x = -spacing - (travel * depth % spacing); x < laneWidth; x += spacing) {
+      stroke(ctx, [[x, y], [x + length + pace.sprint * 11, y]], shade, 2)
+    }
+  }
+  if (pace.sprint > 0) {
+    ctx.globalAlpha = pace.sprint * .48
+    for (let streak = 0; streak < 7; streak++) {
+      const x = (streak * 91 - travel * (1.2 + (streak % 3) * .11) % laneWidth + laneWidth) % laneWidth
+      const y = 184 + streak % 3 * 4
+      stroke(ctx, [[x, y], [x + 17 + pace.sprint * 38, y]], '#89d5f9', 1.2)
+    }
+    ctx.globalAlpha = 1
   }
   stroke(ctx, [[0, 102], [laneWidth, 102]], '#b1c4d4a0', 1)
   stroke(ctx, [[0, 181], [laneWidth, 181]], color, 2)
 
-  const amount = Math.min(1, rpm / 95)
   let hand: Point
   if (handoff < 1) {
     const reach = Math.sin(handoff * Math.PI) ** 2
-    const outgoing = drawRunner(ctx, 220 - handoff * 95, phase, amount, color, 1 - ease(handoff), reach)
-    const incoming = drawRunner(ctx, 220 + 98 * (1 - handoff) ** 2, phase + .5 * (1 - handoff), amount, color, mix(.68, 1, ease(handoff)), -reach)
+    const outgoing = drawRunner(ctx, 220 - handoff * 95, phase, pace, color, 1 - ease(handoff), reach)
+    const incoming = drawRunner(ctx, 220 + 98 * (1 - handoff) ** 2, phase + .5 * (1 - handoff), pace, color, mix(.68, 1, ease(handoff)), -reach)
     const pass = ease(Math.max(0, Math.min(1, (handoff - .4) / .23)))
     hand = [mix(outgoing[0], incoming[0], pass), mix(outgoing[1], incoming[1], pass)]
   } else {
-    hand = drawRunner(ctx, 220, phase, amount, color, 1)
+    hand = drawRunner(ctx, 220, phase, pace, color, 1)
   }
   stroke(ctx, [[hand[0] - 4, hand[1] + 6], [hand[0] + 9, hand[1] - 6]], '#fef3a5', 4)
   stroke(ctx, [[hand[0] + 5, hand[1] - 2], [hand[0] + 9, hand[1] - 6]], '#ffffe8', 2)

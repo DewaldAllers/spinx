@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { drawRelayLane, laneHeight, laneWidth, relayBackdrop } from './relayAnimation'
+import { drawRelayLane, laneHeight, laneWidth, relayBackdrop, relayPace } from './relayAnimation'
 import type { RelayRound } from './types'
 
 const teamNames = { volt: 'Volt', flare: 'Flare' }
@@ -33,10 +33,11 @@ function RelayLane({ team, round }: { team: RelayTeam; round: RelayRound }) {
       previousTime = time
       const target = round.status === 'running' && !reduced.matches ? team.rpm : 0
       rpm += (target - rpm) * (1 - Math.exp(-dt * 6))
-      phase = (phase + dt * Math.PI * rpm / 38) % (Math.PI * 2)
-      travel = (travel + dt * rpm * 1.16) % 78
+      const pace = relayPace(rpm)
+      phase = (phase + dt * Math.PI * 2 * pace.cyclesPerSecond) % (Math.PI * 2)
+      travel += dt * pace.trackSpeed
       const handoff = reduced.matches ? 1 : Math.min(1, (time - handoffAt) / 1100)
-      drawRelayLane(ctx, backdrop, teamColors[team.id], travel, phase, rpm, handoff)
+      drawRelayLane(ctx, backdrop, teamColors[team.id], travel, phase, pace, handoff)
       frame = requestAnimationFrame(paint)
     }
     frame = requestAnimationFrame(paint)
