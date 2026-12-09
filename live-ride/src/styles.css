@@ -402,6 +402,8 @@ label input:not([type=range], [type=radio], [type=checkbox]), select {
 .game-instructions { margin: 0 0 12px; color: #b9c5da; font-size: .85rem; line-height: 1.4; }
 .include-instructor { display: flex; align-items: center; gap: 9px; min-height: 44px; margin-bottom: 8px; font-size: .9rem; cursor: pointer; }
 .include-instructor input { width: 17px; height: 17px; margin: 0; accent-color: var(--acid); }
+.motion-settings { margin: 8px 0 0; }
+.motion-settings .include-instructor { margin-bottom: 0; }
 .defense-board .eyebrow { color: #6df6ed; }
 .defense-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .defense-level { text-transform: capitalize; }

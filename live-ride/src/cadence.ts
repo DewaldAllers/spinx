@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { hasDirectMotion, startDirectMotion } from './directMotion'
 import type { MotionState } from './types'
 
 type Sample = { time: number; axes: (number | null)[] }
@@ -161,16 +162,24 @@ function isStill(samples: Sample[]) {
   })
 }
 
-export function updateCadence(samples: Sample[], previous: CadenceTracker): CadenceTracker {
-  const time = samples.at(-1)?.time
-  if (time === undefined) return { rpm: null, signal: 'waiting', pendingJump: 0 }
+export function updateCadence(samples: Sample[], previous: CadenceTracker, otherStreams: Sample[][] = []): CadenceTracker {
+  const streams = [samples, ...otherStreams].filter(stream => stream.length > 0)
+  const time = Math.max(...streams.map(stream => stream[stream.length - 1].time))
+  if (!streams.length) return { rpm: null, signal: 'waiting', pendingJump: 0 }
   const lastTrackedAt = previous.lastTrackedAt ?? -Infinity
   const held = time - lastTrackedAt < cadenceHoldMs ? previous.rpm : null
   const last = held !== null && held > 0 ? held : null
-  const candidate = cadenceCandidate(samples, last)
+  let candidate = cadenceCandidate(samples, last)
+  // Try the direct sensor streams if the usual motion events cannot resolve a cadence.
+  if (!candidate) {
+    for (const stream of otherStreams) {
+      const next = cadenceCandidate(stream, last)
+      if (next && (!candidate || next.score > candidate.score)) candidate = next
+    }
+  }
   if (!candidate) {
     // Movement this weak can also pass the absolute stillness threshold.
-    if ((last === null || time - lastTrackedAt >= stillnessMs) && isStill(samples)) {
+    if ((last === null || time - lastTrackedAt >= stillnessMs) && streams.every(isStill)) {
       return { rpm: 0, signal: 'tracking', pendingJump: 0, lastTrackedAt: time }
     }
     return { rpm: held, signal: 'waiting', pendingJump: 0, lastTrackedAt }
@@ -214,6 +223,12 @@ export function useMotionCadence() {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [reading, setReading] = useState<CadenceReading>({ rpm: null, signal: 'off' })
+  const [halfRate, setHalfRate] = useState(() => localStorage.getItem('spinx:half-cadence') === '1')
+
+  function setCadenceCorrection(half: boolean) {
+    setHalfRate(half)
+    localStorage.setItem('spinx:half-cadence', half ? '1' : '0')
+  }
 
   async function enable() {
     setError('')
@@ -222,14 +237,14 @@ export function useMotionCadence() {
       return
     }
     const motion = window.DeviceMotionEvent as MotionApi | undefined
-    if (!motion) {
+    if (!motion && !hasDirectMotion(window)) {
       setError('This browser does not expose phone motion sensors.')
       return
     }
     setPending(true)
     try {
       // Browsers that expose this method require it directly from the tap.
-      if (motion.requestPermission && await motion.requestPermission() !== 'granted') {
+      if (motion?.requestPermission && await motion.requestPermission() !== 'granted') {
         setError('Motion access was declined. Check this site’s motion permissions in your browser.')
         return
       }
@@ -244,10 +259,18 @@ export function useMotionCadence() {
 
   useEffect(() => {
     if (!enabled) return
-    let samples: Sample[] = []
+    const streams = new Map<string, Sample[]>()
     let checkingSince = performance.now()
     let evaluatedAt = -Infinity
     let estimate: CadenceTracker = { rpm: null, signal: 'connecting', pendingJump: 0 }
+
+    function record(source: string, axes: (number | null)[]) {
+      if (document.hidden || axes.every(value => value === null)) return
+      const time = performance.now()
+      const buffer = streams.get(source)
+      if (!buffer) streams.set(source, [{ time, axes }])
+      else if (time > buffer[buffer.length - 1].time) buffer.push({ time, axes })
+    }
 
     function sample(event: DeviceMotionEvent) {
       const acceleration = event.accelerationIncludingGravity
@@ -258,14 +281,11 @@ export function useMotionCadence() {
         finite(rotation?.alpha), finite(rotation?.beta), finite(rotation?.gamma),
         finite(linearAcceleration?.x), finite(linearAcceleration?.y), finite(linearAcceleration?.z),
       ]
-      if (axes.every(value => value === null)) return
-      const time = performance.now()
-      if (samples.length && time <= samples[samples.length - 1].time) return
-      samples.push({ time, axes })
+      record('device-motion', axes)
     }
 
     function resetWhenVisibilityChanges() {
-      samples = []
+      streams.clear()
       evaluatedAt = -Infinity
       estimate = { rpm: null, signal: 'connecting', pendingJump: 0 }
       checkingSince = performance.now()
@@ -273,12 +293,16 @@ export function useMotionCadence() {
     }
 
     window.addEventListener('devicemotion', sample)
+    const stopDirect = startDirectMotion(window, record)
     document.addEventListener('visibilitychange', resetWhenVisibilityChanges)
     const timer = window.setInterval(() => {
       if (document.hidden) return
       const now = performance.now()
-      samples = samples.filter(sample => now - sample.time <= windowsMs[windowsMs.length - 1])
-      const latestSample = samples.at(-1)?.time ?? -Infinity
+      for (const [source, buffer] of streams) {
+        if (now - buffer[buffer.length - 1].time >= 1200) streams.delete(source)
+        else streams.set(source, buffer.filter(sample => now - sample.time <= windowsMs[windowsMs.length - 1]))
+      }
+      const latestSample = Math.max(...[...streams.values()].map(buffer => buffer[buffer.length - 1].time))
       const fresh = now - latestSample < 1200
       if (!fresh) {
         estimate = { rpm: null, signal: now - checkingSince > 3400 ? 'no-data' : 'connecting', pendingJump: 0 }
@@ -288,12 +312,15 @@ export function useMotionCadence() {
       if (latestSample === evaluatedAt) return
       evaluatedAt = latestSample
 
-      estimate = updateCadence(samples, estimate)
+      const samples = streams.get('device-motion') ?? []
+      const direct = [...streams.values()].filter(buffer => buffer !== samples)
+      estimate = updateCadence(samples, estimate, direct)
       const next = { rpm: estimate.rpm === null ? null : Math.round(estimate.rpm), signal: estimate.signal }
       setReading(previous => previous.rpm === next.rpm && previous.signal === next.signal ? previous : next)
     }, updateMs)
     return () => {
       window.removeEventListener('devicemotion', sample)
+      stopDirect()
       document.removeEventListener('visibilitychange', resetWhenVisibilityChanges)
       window.clearInterval(timer)
     }
@@ -305,5 +332,6 @@ export function useMotionCadence() {
     setError('')
   }
 
-  return { ...reading, enabled, pending, error, enable, disable }
+  const rpm = reading.rpm === null ? null : Math.round(reading.rpm / (halfRate ? 2 : 1))
+  return { ...reading, rpm, halfRate, setCadenceCorrection, enabled, pending, error, enable, disable }
 }

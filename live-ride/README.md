@@ -49,6 +49,8 @@ The riders share a ship. Their average live cadence sets its firing capacity, an
 
 Create a **Phone motion** class and have each rider open the HTTPS link in their main browser, with the phone mounted securely, flat and pointing forward. Tap **Enable phone motion** and grant access if prompted.
 
+On browsers that provide direct accelerometer or gyroscope access, SpinX can use those readings when the usual motion events fail to resolve a rhythm. If a phone consistently reads twice the bike console's cadence, open **Motion settings** and check **Halve the RPM on this phone**. This adjusts its displayed and shared cadence.
+
 - **Checking sensors** means SpinX is waiting for the first motion events.
 - **Finding pedal rhythm** means the browser is receiving data and waiting for a repeating pedal pattern. It resumes automatically after a pause, pace change, or movement that obscures the signal.
 - **Cadence detected** means the rider's phone has estimated a stable RPM. The instructor roster shows the same status.

@@ -588,6 +588,21 @@ function useCadenceBroadcast(code: string, session: ClassSession, rpm: number, s
   }, [code, hostId, riderId, riderToken])
 }
 
+function MotionSettings({ motion, onCorrection }: { motion: ReturnType<typeof useMotionCadence>; onCorrection?: () => void }) {
+  return <details className="cadence-zones motion-settings">
+    <summary>Motion settings{motion.halfRate ? ' · ½ RPM' : ''}</summary>
+    <label className="include-instructor">
+      <input type="checkbox" checked={motion.halfRate} onChange={event => {
+        motion.setCadenceCorrection(event.target.checked)
+        onCorrection?.()
+      }} />
+      <span>Halve the RPM on this phone</span>
+    </label>
+    <p className="muted">Use this if SpinX consistently reads about twice your bike’s cadence.</p>
+    {motion.signal === 'waiting' && <p className="muted">Motion readings are arriving. SpinX is looking for a repeating pedal rhythm.</p>}
+  </details>
+}
+
 function InstructorCadence({ room, hostId }: { room: Room; hostId: string }) {
   const motion = useMotionCadence()
   const [demoOn, setDemoOn] = useState(false)
@@ -607,10 +622,11 @@ function InstructorCadence({ room, hostId }: { room: Room; hostId: string }) {
     {zone && <span className="instructor-zone" data-zone={zone.id}>{zone.label}</span>}
     {demo && demoOn && <label>Demo cadence<input type="range" min={0} max={150} value={demoRpm} onChange={event => setDemoRpm(Number(event.target.value))} /></label>}
     {motion.error && <p className="error" role="alert">{motion.error}</p>}
-    {motion.signal === 'no-data' && <p className="muted">No readings arrived. Check motion access on this device.</p>}
+    {motion.signal === 'no-data' && <p className="muted">No motion readings arrived. Open SpinX directly in your browser, allow motion sensors, and keep this screen open.</p>}
     <button className="secondary" disabled={motion.pending} onClick={demo ? () => setDemoOn(!demoOn) : motion.enabled ? motion.disable : motion.enable}>
       {demo ? (demoOn ? 'Stop demo cadence' : 'Show demo cadence') : motion.enabled ? 'Stop phone motion' : 'Enable my phone motion'}
     </button>
+    {!demo && <MotionSettings motion={motion} />}
   </section>
 }
 
@@ -661,7 +677,7 @@ function RiderControls({ room, rider, session, showRace }: { room: Room; rider: 
         <label htmlFor="demo-rpm">Demo effort</label>
         <input id="demo-rpm" type="range" min={0} max={150} value={demoRpm} onChange={event => setDemoRpm(Number(event.target.value))} />
       </> : <>
-        {motion.signal === 'no-data' && <p className="error" role="status">No motion readings arrived. Check motion access in browser settings and keep this page visible.</p>}
+        {motion.signal === 'no-data' && <p className="error" role="status">No motion readings arrived. Open SpinX directly in your browser, allow motion sensors, and keep this screen open.</p>}
         {motion.error && <p className="error" role="alert">{motion.error}</p>}
         <div className="ride-motion-action">
           {!motion.enabled && <p className="muted">Secure your phone flat on the handlebars and keep this screen open.</p>}
@@ -669,6 +685,7 @@ function RiderControls({ room, rider, session, showRace }: { room: Room; rider: 
             {motion.pending ? 'Requesting access…' : motion.enabled ? 'Stop phone motion' : 'Enable phone motion'}
           </button>
         </div>
+        <MotionSettings motion={motion} onCorrection={() => setPeak(0)} />
       </>}
     </section>
   </>
