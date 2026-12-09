@@ -221,27 +221,14 @@ function JoinRoom({ initialCode }: { initialCode?: string }) {
 
 function useRoom(code: string) {
   const [room, setRoom] = useState<Room | null>(null)
-  const [error, setError] = useState('')
+  const [missing, setMissing] = useState(false)
   const [connected, setConnected] = useState(false)
-  useEffect(() => {
-    let active = true
-    let receivedLive = false
-    api.getRoom(code).then(result => {
-      if (active && !receivedLive) setRoom(result.room)
-    }).catch(failure => {
-      if (active && !receivedLive) setError(failure.message)
-    })
-    const unsubscribe = subscribeToRoom(code, snapshot => {
-      receivedLive = true
-      setRoom(snapshot)
-      setError('')
-    }, setConnected)
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [code])
-  return { room, error, connected }
+  useEffect(() => subscribeToRoom(code, setRoom, setConnected, () => {
+    setMissing(true)
+    setRoom(null)
+    setConnected(false)
+  }), [code])
+  return { room, missing, connected }
 }
 
 function timeLeft(race: Race, now: number) {
@@ -500,11 +487,13 @@ function Reaction({ room }: { room: Room }) {
 }
 
 function HostRoom({ code }: { code: string }) {
-  const { room, error, connected } = useRoom(code)
+  const { room, missing, connected } = useRoom(code)
   const { showRace, showDefense, showRelay } = useVisibleGames(room)
   const hostId = localStorage.getItem('host:' + code)
   if (!hostId) return <Notice message="Open the instructor view on the device that created this class." />
-  if (!room) return <Notice message={error || 'Connecting to the class…'} loading={!error} />
+  if (!room) return missing
+    ? <Notice message={`Class ${code} is no longer available. Start a new class to get a new code.`} actionView="create" actionLabel="Start a new class" />
+    : <Notice message="Connecting to the class…" loading />
   const riderCount = room.riders.filter(rider => rider.connected).length
   const trackingCount = room.riders.filter(rider => rider.connected && rider.signal === 'tracking' && rider.rpm > 0).length
 
@@ -675,12 +664,14 @@ function RiderControls({ room, rider, session, showRace }: { room: Room; rider: 
 }
 
 function RiderRoom({ code }: { code: string }) {
-  const { room, error, connected } = useRoom(code)
+  const { room, missing, connected } = useRoom(code)
   const { showRace, showDefense, showRelay } = useVisibleGames(room)
   const stored = sessionStorage.getItem('rider:' + code)
   const session = stored ? JSON.parse(stored) as RiderSession : null
   if (!session) return <Notice message="Join with your class code first." joinCode={code} />
-  if (!room) return <Notice message={error || 'Connecting to the class…'} loading={!error} />
+  if (!room) return missing
+    ? <Notice message={`Class ${code} is no longer available. Ask your instructor for the current code.`} actionView="join" actionLabel="Enter a new code" />
+    : <Notice message="Connecting to the class…" loading />
   const rider = room.riders.find(candidate => candidate.id === session.riderId)
   if (!rider) {
     sessionStorage.removeItem('rider:' + code)
@@ -742,7 +733,7 @@ async function toggleProjectorFullscreen() {
 
 function StudioDisplay({ code }: { code: string }) {
   useKeepScreenOn()
-  const { room, error, connected } = useRoom(code)
+  const { room, missing, connected } = useRoom(code)
   const { showRace, showDefense, showRelay } = useVisibleGames(room)
   const showGame = showRace || !!showDefense || !!showRelay
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement)
@@ -760,7 +751,9 @@ function StudioDisplay({ code }: { code: string }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  if (!room) return <main className="studio center"><Logo /><p role="status">{error ? 'Class unavailable' : 'Connecting to class…'}</p></main>
+  if (!room) return <main className="studio center"><Logo /><p role="status">
+    {missing ? `Class ${code} is no longer available. Open the projector link for the current class.` : 'Connecting to class…'}
+  </p></main>
 
   return <main className={'studio' + (showGame ? ' studio-race-active' : '')} onDoubleClick={toggleProjectorFullscreen}>
     <header className="studio-bar">
@@ -789,10 +782,12 @@ function StudioDisplay({ code }: { code: string }) {
   </main>
 }
 
-function Notice({ message, loading = false, joinCode }: { message: string; loading?: boolean; joinCode?: string }) {
+function Notice({ message, loading = false, joinCode, actionView, actionLabel }: {
+  message: string; loading?: boolean; joinCode?: string; actionView?: 'create' | 'join'; actionLabel?: string
+}) {
   return <><Header /><main className="center">
     <p role="status">{message}</p>
-    {!loading && <a className="primary" href={joinCode ? route('join', joinCode) : route('home')}>{joinCode ? 'Join class' : 'Back home'}</a>}
+    {!loading && <a className="primary" href={route(actionView ?? (joinCode ? 'join' : 'home'), joinCode)}>{actionLabel ?? (joinCode ? 'Join class' : 'Back home')}</a>}
   </main></>
 }
 
