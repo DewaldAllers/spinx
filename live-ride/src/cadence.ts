@@ -21,8 +21,10 @@ const stepMs = 20
 const minLag = 20
 const maxLag = 110
 const stillnessMs = 4700
-const movingStopMs = 6500
-const cadenceHoldMs = 7000
+const movingStillnessMs = 6500
+const movingStopMs = 8500
+const cadenceHoldMs = 9000
+const historyMs = 6900
 const rotationAxis = (axis: number) => axis >= 3 && axis < 6
 
 function rms(values: number[]) {
@@ -159,11 +161,11 @@ export function estimateCadence(samples: Sample[]): number {
   return cadenceCandidate(samples)?.rpm ?? 0
 }
 
-function isStill(samples: Sample[]) {
+function isStill(samples: Sample[], quietMs: number) {
   const end = samples.at(-1)
   if (!end) return false
-  if (end.time - samples[0].time < stillnessMs) return false
-  const start = samples.findIndex(sample => sample.time >= end.time - stillnessMs)
+  if (end.time - samples[0].time < quietMs) return false
+  const start = samples.findIndex(sample => sample.time >= end.time - quietMs)
   const recent = samples.slice(Math.max(0, start - 1))
   if (recent.length < 28 || recent.some((sample, i) => i > 0 && sample.time - recent[i - 1].time > 145)) return false
 
@@ -208,8 +210,12 @@ export function updateCadence(samples: Sample[], previous: CadenceTracker, other
     }
     recovering = candidate !== undefined
   }
-  if (!candidate) {
-    if (time - lastTrackedAt >= movingStopMs && streams.every(isStill)) {
+  const quietMs = targetRpm === undefined ? stillnessMs : movingStillnessMs
+  // The low-energy fallback can recover a slower rhythm. Require the normal
+  // estimator to corroborate an acceleration before raising a tracked cadence.
+  if (!candidate || (recovering && targetRpm !== undefined && candidate.rpm > targetRpm + 12)) {
+    if (!candidate && time - lastTrackedAt >= movingStopMs &&
+        streams.every(stream => time - stream[stream.length - 1].time < 500 && isStill(stream, quietMs))) {
       return { rpm: 0, signal: 'tracking', pendingJump: 0 }
     }
     return { rpm: held, signal: 'waiting', pendingJump: 0, lastTrackedAt, targetRpm, slowingUntil }
@@ -218,12 +224,19 @@ export function updateCadence(samples: Sample[], previous: CadenceTracker, other
   const recentSlowdown = recentRpm !== undefined && targetRpm !== undefined &&
     recentRpm < targetRpm - 5 && recentRpm < candidate.rpm - 5
   const rpm = recentSlowdown ? recentRpm : candidate.rpm
-  const pendingCount = Math.abs(rpm - previous.pendingJump) <= 8 ? (previous.pendingCount ?? 0) + 1 : 1
+  const sameCandidate = Math.abs(rpm - previous.pendingJump) <= 8
+  const pendingJump = sameCandidate ? previous.pendingJump : rpm
+  const pendingCount = sameCandidate ? (previous.pendingCount ?? 0) + 1 : 1
   const delta = last === null ? 0 : rpm - last
-  const required = last === null || (recovering && delta < -17) ? 3
-    : Math.abs(delta) > 36 ? 5 : Math.abs(delta) > 17 ? 3 : 1
+  const targetChange = rpm - (targetRpm ?? rpm)
+  const reacquiring = time - lastTrackedAt > 1050 || time < (slowingUntil ?? 0)
+  const possibleDouble = targetRpm !== undefined && rpm >= 1.75 * targetRpm && rpm <= 2.25 * targetRpm
+  const required = targetRpm === undefined ? 3
+    : possibleDouble || (reacquiring && targetChange > 32) ? 8
+    : targetChange > 36 ? 5
+    : targetChange > 10 || targetChange < -17 ? 3 : 1
   if (pendingCount < required) {
-    return { rpm: held, signal: 'waiting', pendingJump: rpm, pendingCount, lastTrackedAt, targetRpm, slowingUntil }
+    return { rpm: held, signal: 'waiting', pendingJump, pendingCount, lastTrackedAt, targetRpm, slowingUntil }
   }
   // The display can still be catching up to a sprint when the measured rhythm turns down.
   const pauseRiseUntil = targetRpm !== undefined && rpm < targetRpm - 5
@@ -233,7 +246,7 @@ export function updateCadence(samples: Sample[], previous: CadenceTracker, other
   return {
     rpm: last === null ? rpm : last + Math.max(-8, Math.min(8, change)),
     signal: 'tracking',
-    pendingJump: rpm,
+    pendingJump,
     pendingCount,
     lastTrackedAt: time,
     targetRpm: rpm,
@@ -259,7 +272,7 @@ export function cadenceStatus(signal: MotionState, rpm: number | null) {
   return signalLabels[signal]
 }
 
-export function useMotionCadence() {
+export function useMotionCadence(onSample?: (source: string, sample: Sample) => void) {
   const [enabled, setEnabled] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -303,8 +316,11 @@ export function useMotionCadence() {
       if (document.hidden || axes.every(value => value === null)) return
       const time = performance.now()
       const buffer = streams.get(source)
-      if (!buffer) streams.set(source, [{ time, axes }])
-      else if (time > buffer[buffer.length - 1].time) buffer.push({ time, axes })
+      if (buffer && time <= buffer[buffer.length - 1].time) return
+      const motionSample = { time, axes }
+      if (buffer) buffer.push(motionSample)
+      else streams.set(source, [motionSample])
+      onSample?.(source, motionSample)
     }
 
     function sample(event: DeviceMotionEvent) {
@@ -335,7 +351,7 @@ export function useMotionCadence() {
       const now = performance.now()
       for (const [source, buffer] of streams) {
         if (now - buffer[buffer.length - 1].time >= 1200) streams.delete(source)
-        else streams.set(source, buffer.filter(sample => now - sample.time <= windowsMs[windowsMs.length - 1]))
+        else streams.set(source, buffer.filter(sample => now - sample.time <= historyMs))
       }
       const latestSample = Math.max(...[...streams.values()].map(buffer => buffer[buffer.length - 1].time))
       const fresh = now - latestSample < 1200
@@ -359,7 +375,7 @@ export function useMotionCadence() {
       document.removeEventListener('visibilitychange', resetWhenVisibilityChanges)
       window.clearInterval(timer)
     }
-  }, [enabled])
+  }, [enabled, onSample])
 
   function disable() {
     setEnabled(false)

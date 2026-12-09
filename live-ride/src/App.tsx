@@ -4,6 +4,7 @@ import { api, subscribeToRoom } from './api'
 import studioLogo from './assets/spinx-studio-transparent.png'
 import { cadenceStatus, useMotionCadence } from './cadence'
 import { cadenceZone, cadenceZones } from './cadenceZones'
+import { MotionTest } from './MotionTest'
 import { DefenseBoard } from './DefenseBoard'
 import { RaceVelodrome } from './RaceVelodrome'
 import { RelayBoard, RelayRiderStatus } from './RelayBoard'
@@ -838,6 +839,7 @@ export default function App() {
   if (view === 'home') return <Home />
   if (view === 'create') return <CreateRoom />
   if (view === 'demo') return <DemoRoom key={code} code={code} demoKey={demoKey} />
+  if (view === 'motion-test') return <><Header /><MotionTest /></>
   if (view === 'join') return <JoinRoom key={code} initialCode={code} />
   if (!code) return <Notice message="This screen needs a class code." />
   if (view === 'host') return <HostRoom key={code} code={code} />
