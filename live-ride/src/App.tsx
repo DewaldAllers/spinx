@@ -588,21 +588,6 @@ function useCadenceBroadcast(code: string, session: ClassSession, rpm: number, s
   }, [code, hostId, riderId, riderToken])
 }
 
-function MotionSettings({ motion, onCorrection }: { motion: ReturnType<typeof useMotionCadence>; onCorrection?: () => void }) {
-  return <details className="cadence-zones motion-settings">
-    <summary>Motion settings{motion.halfRate ? ' · ½ RPM' : ''}</summary>
-    <label className="include-instructor">
-      <input type="checkbox" checked={motion.halfRate} onChange={event => {
-        motion.setCadenceCorrection(event.target.checked)
-        onCorrection?.()
-      }} />
-      <span>Halve the RPM on this phone</span>
-    </label>
-    <p className="muted">Use this if SpinX consistently reads about twice your bike’s cadence.</p>
-    {motion.signal === 'waiting' && <p className="muted">Motion readings are arriving. SpinX is looking for a repeating pedal rhythm.</p>}
-  </details>
-}
-
 function InstructorCadence({ room, hostId }: { room: Room; hostId: string }) {
   const motion = useMotionCadence()
   const [demoOn, setDemoOn] = useState(false)
@@ -626,7 +611,6 @@ function InstructorCadence({ room, hostId }: { room: Room; hostId: string }) {
     <button className="secondary" disabled={motion.pending} onClick={demo ? () => setDemoOn(!demoOn) : motion.enabled ? motion.disable : motion.enable}>
       {demo ? (demoOn ? 'Stop demo cadence' : 'Show demo cadence') : motion.enabled ? 'Stop phone motion' : 'Enable my phone motion'}
     </button>
-    {!demo && <MotionSettings motion={motion} />}
   </section>
 }
 
@@ -685,7 +669,6 @@ function RiderControls({ room, rider, session, showRace }: { room: Room; rider: 
             {motion.pending ? 'Requesting access…' : motion.enabled ? 'Stop phone motion' : 'Enable phone motion'}
           </button>
         </div>
-        <MotionSettings motion={motion} onCorrection={() => setPeak(0)} />
       </>}
     </section>
   </>

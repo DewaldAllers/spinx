@@ -49,13 +49,13 @@ The riders share a ship. Their average live cadence sets its firing capacity, an
 
 Create a **Phone motion** class and have each rider open the HTTPS link in their main browser, with the phone mounted securely, flat and pointing forward. Tap **Enable phone motion** and grant access if prompted.
 
-On browsers that provide direct accelerometer or gyroscope access, SpinX can use those readings when the usual motion events fail to resolve a rhythm. If a phone consistently reads twice the bike console's cadence, open **Motion settings** and check **Halve the RPM on this phone**. This adjusts its displayed and shared cadence.
+On browsers that provide direct accelerometer or gyroscope access, SpinX can use those readings when the usual motion events fail to resolve a rhythm.
 
 - **Checking sensors** means SpinX is waiting for the first motion events.
 - **Finding pedal rhythm** means the browser is receiving data and waiting for a repeating pedal pattern. It resumes automatically after a pause, pace change, or movement that obscures the signal.
 - **Cadence detected** means the rider's phone has estimated a stable RPM. The instructor roster shows the same status.
-- **Last reading · finding rhythm** on the instructor roster means SpinX is holding the last confirmed RPM during a pace change or weak signal. The reading clears after five seconds without a confirmed sample. Held values do not add to the race score.
-- **Stopped** displays 0 RPM after at least 4.7 seconds of quiet phone readings and no recent confirmed cadence. A brief bump can be ignored when the surrounding samples remain quiet.
+- **Last reading · finding rhythm** on the instructor roster means SpinX is holding the last confirmed RPM during a pace change or weak signal. The reading clears after seven seconds without a confirmed sample. Held values do not add to the race score.
+- **Stopped** requires at least 4.7 seconds of quiet phone readings. Once pedaling has been detected, SpinX allows at least 6.5 seconds after the last confirmed cadence for a quieter rhythm to emerge. A brief bump can be ignored when the surrounding samples remain quiet.
 - **No sensor data** means motion events did not arrive. Check site permissions and keep the class page visible.
 
 The phone checks for a new estimate about three times per second, comparing up to 5.7 seconds of readings across its motion sensors. A large change needs several consistent readings before the display follows it. Slower cadence takes longer to observe because there are fewer pedal revolutions per second. Only the RPM estimate and signal status go to SpinX. Raw sensor readings stay on the phone. Motion access is permission to read the sensors. It cannot prove that a movement came from pedaling, and vibration, harmonics and phone mounts can affect results. Compare a sprint, recovery, and stop against a bike console or crank sensor before using this mode to score a live class. Demo RPM is available in a separate class mode.

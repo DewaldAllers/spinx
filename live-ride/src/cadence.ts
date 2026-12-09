@@ -9,12 +9,14 @@ type CadenceTracker = CadenceReading & { pendingJump: number; pendingCount?: num
 type CadenceCandidate = { rpm: number; score: number; axis: number }
 
 const windowsMs = [2650, 3650, 4300, 4900, 5700]
+const recoveryWindowsMs = [2150, 2850, 3550, 4250, 4900, 5700]
 const updateMs = 350
 const stepMs = 20
 const minLag = 20
 const maxLag = 110
 const stillnessMs = 4700
-const cadenceHoldMs = 5000
+const movingStopMs = 6500
+const cadenceHoldMs = 7000
 const rotationAxis = (axis: number) => axis >= 3 && axis < 6
 
 function rms(values: number[]) {
@@ -36,11 +38,11 @@ function correlation(signal: number[], lag: number, from = lag) {
   return left && right ? dot / Math.sqrt(left * right) : 0
 }
 
-function estimateWindow(samples: Sample[], prior: number | null): CadenceCandidate[] {
+function estimateWindow(samples: Sample[], prior: number | null, recovery: boolean): CadenceCandidate[] {
   if (samples.length < 24) return []
   const first = samples[0].time
   const end = samples[samples.length - 1].time
-  if (end - first < windowsMs[0] - 150) return []
+  if (end - first < (recovery ? recoveryWindowsMs[0] : windowsMs[0]) - 150) return []
 
   // Interpolate at equal time steps so dropped events do not shift cadence.
   const axes: (number | null)[][] = Array.from({ length: samples[0].axes.length }, () => [])
@@ -66,10 +68,11 @@ function estimateWindow(samples: Sample[], prior: number | null): CadenceCandida
     const smoothed = values.slice(2, -2).map((value, i) =>
       (values[i] + 2 * values[i + 1] + 3 * value + 2 * values[i + 3] + values[i + 4]) / 9)
     const changes = smoothed.slice(1).map((value, i) => value - smoothed[i])
-    if (rms(changes.slice(-27)) < Math.max(rotating ? .0018 : .00025, rms(changes) * .23)) continue
+    const changeFloor = rotating ? (recovery ? .0007 : .0018) : (recovery ? .000075 : .00025)
+    if (rms(changes.slice(-27)) < Math.max(changeFloor, rms(changes) * .23)) continue
 
     // Remove the gravity baseline and slow tilt without discarding small periodic motion.
-    const radius = 18
+    const radius = recovery ? 24 : 18
     const count = radius * 2 + 1
     let sum = smoothed.slice(0, count).reduce((total, value) => total + value, 0)
     const signal: number[] = []
@@ -77,19 +80,19 @@ function estimateWindow(samples: Sample[], prior: number | null): CadenceCandida
       signal.push(smoothed[i] - sum / count)
       sum += (smoothed[i + radius + 1] ?? 0) - smoothed[i - radius]
     }
-    const floor = rotating ? .018 : .0017
+    const floor = rotating ? (recovery ? .008 : .018) : (recovery ? .00055 : .0017)
     const energy = rms(signal)
     const weak = energy < (rotating ? .32 : .028)
     if (energy < floor || rms(signal.slice(-48)) < Math.max(floor, energy * .24)) continue
     if (weak && energy < rms(smoothed.map((value, i) => values[i + 2] - value)) * 1.35) continue
 
-    const longestLag = Math.min(maxLag, Math.floor(signal.length / 2.25))
+    const longestLag = Math.min(maxLag, Math.floor(signal.length / (recovery ? 1.9 : 2.25)))
     const scores = Array.from({ length: longestLag + 2 }, (_, lag) => {
       if (lag < minLag - 1) return 0
       const recent = Math.max(lag, signal.length - Math.max(42, lag))
       return Math.min(correlation(signal, lag), correlation(signal, lag, recent) + .07)
     })
-    const threshold = Math.max(weak ? .78 : .71, Math.max(...scores) * .88)
+    const threshold = Math.max(recovery ? .84 : weak ? .78 : .71, Math.max(...scores) * .88)
     const peaks: { lag: number; rpm: number; score: number }[] = []
     for (let lag = minLag; lag <= longestLag; lag++) {
       const [left, peak, right] = scores.slice(lag - 1, lag + 2)
@@ -110,12 +113,12 @@ function estimateWindow(samples: Sample[], prior: number | null): CadenceCandida
   return candidates
 }
 
-function cadenceCandidate(samples: Sample[], prior: number | null = null) {
+function cadenceCandidate(samples: Sample[], prior: number | null = null, recovery = false) {
   const last = samples.at(-1)
   if (!last) return
-  const observations = windowsMs.flatMap((window, index) => {
+  const observations = (recovery ? recoveryWindowsMs : windowsMs).flatMap((window, index) => {
     const recent = samples.filter(sample => sample.time >= last.time - window)
-    return estimateWindow(recent, prior).map(candidate => ({ ...candidate, window: index }))
+    return estimateWindow(recent, prior, recovery).map(candidate => ({ ...candidate, window: index }))
   })
   let best: { rpm: number; score: number } | undefined
   for (const candidate of observations) {
@@ -149,16 +152,16 @@ function isStill(samples: Sample[]) {
   const axes = end.axes.flatMap((_, index) => {
     const values = recent.map(sample => sample.axes[index])
     if (!values.every(value => value !== null)) return []
-    const latestValues = values.slice(-Math.floor(values.length / 3))
-    const smoothed = latestValues.slice(1, -1).map((value, i) => (latestValues[i] + value * 2 + latestValues[i + 2]) / 4)
+    const smoothed = values.slice(2, -2).map((value, i) =>
+      (values[i] + 2 * values[i + 1] + 3 * value + 2 * values[i + 3] + values[i + 4]) / 9)
     return [{ values: values.sort((a, b) => a - b), smoothed: smoothed.sort((a, b) => a - b), rotating: rotationAxis(index) }]
   })
   return axes.length > 0 && axes.every(({ values, smoothed, rotating }) => {
     // Isolated interruptions and a constant sensor offset should not look like pedaling.
     const tail = Math.floor(values.length * .05)
-    const latestTail = Math.max(1, Math.floor(smoothed.length * .1))
+    const smoothedTail = Math.floor(smoothed.length * .08)
     return values[values.length - 1 - tail] - values[tail] < (rotating ? .45 : .025) &&
-      smoothed[smoothed.length - 1 - latestTail] - smoothed[latestTail] < (rotating ? .09 : .008)
+      smoothed[smoothed.length - 1 - smoothedTail] - smoothed[smoothedTail] < (rotating ? .033 : .0028)
   })
 }
 
@@ -177,17 +180,27 @@ export function updateCadence(samples: Sample[], previous: CadenceTracker, other
       if (next && (!candidate || next.score > candidate.score)) candidate = next
     }
   }
+  // High-energy sprint samples can mask a quieter rhythm in the normal windows.
+  // Use shorter, more sensitive windows while recovering an existing reading.
+  let recovering = false
+  if (!candidate && lastTrackedAt > -Infinity) {
+    for (const stream of streams) {
+      const next = cadenceCandidate(stream, last, true)
+      if (next && (!candidate || next.score > candidate.score)) candidate = next
+    }
+    recovering = candidate !== undefined
+  }
   if (!candidate) {
-    // Movement this weak can also pass the absolute stillness threshold.
-    if ((last === null || time - lastTrackedAt >= stillnessMs) && streams.every(isStill)) {
-      return { rpm: 0, signal: 'tracking', pendingJump: 0, lastTrackedAt: time }
+    if (time - lastTrackedAt >= movingStopMs && streams.every(isStill)) {
+      return { rpm: 0, signal: 'tracking', pendingJump: 0 }
     }
     return { rpm: held, signal: 'waiting', pendingJump: 0, lastTrackedAt }
   }
   const { rpm } = candidate
   const pendingCount = Math.abs(rpm - previous.pendingJump) <= 8 ? (previous.pendingCount ?? 0) + 1 : 1
   const delta = last === null ? 0 : rpm - last
-  const required = last === null ? 3 : Math.abs(delta) > 36 ? 5 : Math.abs(delta) > 17 ? 3 : 1
+  const required = last === null || (recovering && delta < -17) ? 3
+    : Math.abs(delta) > 36 ? 5 : Math.abs(delta) > 17 ? 3 : 1
   if (pendingCount < required) {
     return { rpm: held, signal: 'waiting', pendingJump: rpm, pendingCount, lastTrackedAt }
   }
@@ -223,12 +236,6 @@ export function useMotionCadence() {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [reading, setReading] = useState<CadenceReading>({ rpm: null, signal: 'off' })
-  const [halfRate, setHalfRate] = useState(() => localStorage.getItem('spinx:half-cadence') === '1')
-
-  function setCadenceCorrection(half: boolean) {
-    setHalfRate(half)
-    localStorage.setItem('spinx:half-cadence', half ? '1' : '0')
-  }
 
   async function enable() {
     setError('')
@@ -332,6 +339,5 @@ export function useMotionCadence() {
     setError('')
   }
 
-  const rpm = reading.rpm === null ? null : Math.round(reading.rpm / (halfRate ? 2 : 1))
-  return { ...reading, rpm, halfRate, setCadenceCorrection, enabled, pending, error, enable, disable }
+  return { ...reading, enabled, pending, error, enable, disable }
 }
