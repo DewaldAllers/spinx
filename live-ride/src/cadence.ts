@@ -5,7 +5,13 @@ import type { MotionState } from './types'
 type Sample = { time: number; axes: (number | null)[] }
 type MotionApi = typeof DeviceMotionEvent & { requestPermission?: () => Promise<string> }
 type CadenceReading = { rpm: number | null; signal: MotionState }
-type CadenceTracker = CadenceReading & { pendingJump: number; pendingCount?: number; lastTrackedAt?: number }
+type CadenceTracker = CadenceReading & {
+  pendingJump: number
+  pendingCount?: number
+  lastTrackedAt?: number
+  targetRpm?: number
+  slowingUntil?: number
+}
 type CadenceCandidate = { rpm: number; score: number; axis: number }
 
 const windowsMs = [2650, 3650, 4300, 4900, 5700]
@@ -120,7 +126,8 @@ function cadenceCandidate(samples: Sample[], prior: number | null = null, recove
     const recent = samples.filter(sample => sample.time >= last.time - window)
     return estimateWindow(recent, prior, recovery).map(candidate => ({ ...candidate, window: index }))
   })
-  let best: { rpm: number; score: number } | undefined
+  let best: { rpm: number; score: number; recentRpm?: number } | undefined
+  let recentBest: { rpm: number; score: number } | undefined
   for (const candidate of observations) {
     const matches = observations.filter(observation => Math.abs(observation.rpm - candidate.rpm) <= 7)
     const axes = new Set(matches.map(observation => observation.axis)).size
@@ -133,7 +140,18 @@ function cadenceCandidate(samples: Sample[], prior: number | null = null, recove
       const weight = matches.reduce((sum, observation) => sum + observation.score, 0)
       best = { rpm: Math.round(weighted / weight), score }
     }
+    // Long windows can still agree on the sprint after the newest samples have slowed.
+    if (candidate.window < 2) {
+      const recent = matches.filter(match => match.window < 2)
+      const recentAxes = new Set(recent.map(match => match.axis)).size
+      const recentWindows = new Set(recent.map(match => match.window)).size
+      const recentScore = candidate.score + (recentAxes - 1) * .13 + (recentWindows - 1) * .12 - candidate.window * .08
+      if ((recentAxes > 1 || recentWindows > 1) && (!recentBest || recentScore > recentBest.score)) {
+        recentBest = { rpm: candidate.rpm, score: recentScore }
+      }
+    }
   }
+  if (best) best.recentRpm = recentBest?.rpm
   return best
 }
 
@@ -169,7 +187,7 @@ export function updateCadence(samples: Sample[], previous: CadenceTracker, other
   const streams = [samples, ...otherStreams].filter(stream => stream.length > 0)
   const time = Math.max(...streams.map(stream => stream[stream.length - 1].time))
   if (!streams.length) return { rpm: null, signal: 'waiting', pendingJump: 0 }
-  const lastTrackedAt = previous.lastTrackedAt ?? -Infinity
+  const { lastTrackedAt = -Infinity, targetRpm, slowingUntil } = previous
   const held = time - lastTrackedAt < cadenceHoldMs ? previous.rpm : null
   const last = held !== null && held > 0 ? held : null
   let candidate = cadenceCandidate(samples, last)
@@ -194,22 +212,32 @@ export function updateCadence(samples: Sample[], previous: CadenceTracker, other
     if (time - lastTrackedAt >= movingStopMs && streams.every(isStill)) {
       return { rpm: 0, signal: 'tracking', pendingJump: 0 }
     }
-    return { rpm: held, signal: 'waiting', pendingJump: 0, lastTrackedAt }
+    return { rpm: held, signal: 'waiting', pendingJump: 0, lastTrackedAt, targetRpm, slowingUntil }
   }
-  const { rpm } = candidate
+  const { recentRpm } = candidate
+  const recentSlowdown = recentRpm !== undefined && targetRpm !== undefined &&
+    recentRpm < targetRpm - 5 && recentRpm < candidate.rpm - 5
+  const rpm = recentSlowdown ? recentRpm : candidate.rpm
   const pendingCount = Math.abs(rpm - previous.pendingJump) <= 8 ? (previous.pendingCount ?? 0) + 1 : 1
   const delta = last === null ? 0 : rpm - last
   const required = last === null || (recovering && delta < -17) ? 3
     : Math.abs(delta) > 36 ? 5 : Math.abs(delta) > 17 ? 3 : 1
   if (pendingCount < required) {
-    return { rpm: held, signal: 'waiting', pendingJump: rpm, pendingCount, lastTrackedAt }
+    return { rpm: held, signal: 'waiting', pendingJump: rpm, pendingCount, lastTrackedAt, targetRpm, slowingUntil }
   }
+  // The display can still be catching up to a sprint when the measured rhythm turns down.
+  const pauseRiseUntil = targetRpm !== undefined && rpm < targetRpm - 5
+    ? time + 2100
+    : slowingUntil
+  const change = delta > 0 && time < (pauseRiseUntil ?? 0) ? 0 : delta * .34
   return {
-    rpm: last === null ? rpm : last + Math.max(-8, Math.min(8, delta * .34)),
+    rpm: last === null ? rpm : last + Math.max(-8, Math.min(8, change)),
     signal: 'tracking',
     pendingJump: rpm,
     pendingCount,
     lastTrackedAt: time,
+    targetRpm: rpm,
+    slowingUntil: pauseRiseUntil,
   }
 }
 

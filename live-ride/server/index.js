@@ -241,6 +241,9 @@ app.post('/api/rooms/:code/command', (req, res) => {
     if (command === 'endClass') return res.json({ ok: true })
     return res.status(410).json({ error: 'This class has ended.' })
   }
+  if (command === 'openDemo') {
+    return room.mode === 'demo' ? res.json({ ok: true }) : res.status(409).json({ error: 'This link is for demo classes.' })
+  }
   const now = Date.now()
   updateRace(room, now)
   advanceDefense(room, now, sampleLifetime)
@@ -314,9 +317,16 @@ app.post('/api/rooms/:code/command', (req, res) => {
       if (room.mode !== 'demo' || gameActive) {
         return res.status(409).json({ error: 'Demo riders can only be added between games in a demo room.' })
       }
-      for (let index = 1; index <= riderLimit && freeRiderSlots(room, now); index++) {
+      const count = value === undefined ? riderLimit : value
+      if (!Number.isInteger(count) || count < 1 || count > riderLimit) {
+        return res.status(400).json({ error: 'Choose how many demo riders to add.' })
+      }
+      let added = 0
+      for (let index = 1; index <= riderLimit && added < count && freeRiderSlots(room, now); index++) {
         const name = 'Demo rider ' + index
-        if (![...room.riders.values()].some(rider => rider.demo && rider.name === name)) addRider(room, name, true)
+        if ([...room.riders.values()].some(rider => rider.demo && rider.name === name)) continue
+        addRider(room, name, true)
+        added++
       }
       break
     default:

@@ -10,7 +10,7 @@ import { RelayBoard, RelayRiderStatus } from './RelayBoard'
 import { InstructorComments, RiderSocial } from './RiderSocial'
 import type { ClassSession, CommandValue, DefenseDifficulty, Mode, MotionState, Race, Rider, RiderSession, Room, TeamId, TimedActivity } from './types'
 
-type View = 'home' | 'create' | 'join' | 'host' | 'ride' | 'display'
+type View = 'home' | 'create' | 'join' | 'host' | 'ride' | 'display' | 'demo'
 const teamNames: Record<TeamId, string> = { volt: 'Volt', flare: 'Flare' }
 const reactions = ['🔥', '👏', '⚡', '💪', '🚀', '🏆']
 
@@ -63,8 +63,9 @@ function useKeepScreenOn() {
 
 function getRoute() {
   const [view, query] = location.hash.slice(2).split('?')
-  const code = new URLSearchParams(query).get('code')?.toUpperCase()
-  return { view: view || 'home', code: /^[A-Z0-9]{4}$/.test(code ?? '') ? code : undefined }
+  const params = new URLSearchParams(query)
+  const code = params.get('code')?.toUpperCase()
+  return { view: view || 'home', code: /^[A-Z0-9]{4}$/.test(code ?? '') ? code : undefined, demoKey: params.get('key') }
 }
 
 function route(view: View, code?: string) {
@@ -97,8 +98,6 @@ async function openClass(instructor: string, title: string, mode: Mode) {
 }
 
 function Home() {
-  const [startingDemo, setStartingDemo] = useState(false)
-  const [demoError, setDemoError] = useState('')
   const [resumeCode, setResumeCode] = useState<string>()
   useEffect(() => {
     const code = localStorage.getItem('last-host-class')
@@ -109,20 +108,6 @@ function Home() {
     }).catch(() => {})
     return () => { active = false }
   }, [])
-  async function launchDemo() {
-    if (startingDemo) return
-    setStartingDemo(true)
-    setDemoError('')
-    try {
-      const { room, hostId } = await openClass('Studio coach', 'Sunset Circuit', 'demo')
-      await api.command(room.code, hostId, 'addDemo')
-      location.hash = route('host', room.code)
-    } catch (failure) {
-      setDemoError((failure as Error).message)
-    } finally {
-      setStartingDemo(false)
-    }
-  }
   return <main className="home-shell">
     <nav><Logo /><InstallButton /></nav>
     <section className="hero">
@@ -141,10 +126,59 @@ function Home() {
     </div>
     <div className="home-tools">
       {resumeCode && <a className="secondary" href={route('host', resumeCode)}>Resume class {resumeCode}</a>}
-      <button className="demo-link" onClick={launchDemo} disabled={startingDemo}>{startingDemo ? 'Opening demo…' : 'Start a demo class'}</button>
+      <a className="demo-link" href={route('demo')}>Start a demo class</a>
     </div>
-    {demoError && <p role="alert" className="error">{demoError}</p>}
   </main>
+}
+
+function DemoRoom({ code, demoKey }: { code?: string; demoKey: string | null }) {
+  const [count, setCount] = useState(6)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function start(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const { room, hostId } = await openClass('Studio coach', 'SpinX Demo Ride', 'demo')
+      await api.command(room.code, hostId, 'addDemo', count)
+      location.hash = route('host', room.code)
+    } catch (failure) {
+      setError((failure as Error).message)
+      setBusy(false)
+    }
+  }
+
+  async function openSharedDemo() {
+    if (!code || !demoKey) return
+    setBusy(true)
+    setError('')
+    try {
+      await api.command(code, demoKey, 'openDemo')
+      localStorage.setItem('host:' + code, demoKey)
+      location.replace(route('host', code))
+    } catch (failure) {
+      setError((failure as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return <><Header /><main className="form-shell">
+    <form className="form-card" onSubmit={start}>
+      <p className="eyebrow">DEMO CLASS</p><h2>SpinX demo</h2>
+      <p className="muted">Show the instructor controls, projector and rider screens with simulated cadence.</p>
+      {code && demoKey && <button type="button" className="secondary wide" disabled={busy} onClick={openSharedDemo}>Open demo {code}</button>}
+      <label>Simulated riders
+        <select value={count} onChange={event => setCount(Number(event.target.value))}>
+          <option value={6}>6 riders</option>
+          <option value={8}>8 riders</option>
+        </select>
+      </label>
+      {error && <p className="error" role="alert">{error} You can start a new demo below.</p>}
+      <button className="primary wide" disabled={busy}>{busy ? 'Opening demo…' : 'Start a new demo'}</button>
+    </form>
+  </main></>
 }
 
 function CreateRoom() {
@@ -425,7 +459,7 @@ function RoomControls({ room, hostId, connected }: { room: Room; hostId: string;
   </div>
 }
 
-function ShareLinks({ code }: { code: string }) {
+function ShareLinks({ code, demoHostId }: { code: string; demoHostId?: string }) {
   const [copied, setCopied] = useState('')
   async function copy(event: React.MouseEvent<HTMLButtonElement>, url: string, title: string) {
     const field = event.currentTarget.parentElement?.querySelector('input')
@@ -438,12 +472,14 @@ function ShareLinks({ code }: { code: string }) {
       setCopied('Select and copy the link')
     }
   }
-  return <details className="share-links">
-    <summary>Share rider and projector links</summary>
-    {([{ view: 'join', title: 'Rider link' }, { view: 'display', title: 'Projector link' }] as const).map(({ view, title }) =>
-      <label key={view}>{title}<span className="copy-field">
-        <input readOnly value={link(view, code)} onFocus={event => event.target.select()} />
-        <button type="button" className="secondary" aria-label={'Copy ' + title.toLowerCase()} onClick={event => copy(event, link(view, code), title)}>Copy</button>
+  const links = [{ url: link('join', code), title: 'Rider link' }, { url: link('display', code), title: 'Projector link' }]
+  if (demoHostId) links.push({ url: link('demo', code) + '&key=' + encodeURIComponent(demoHostId), title: 'Demo instructor link' })
+  return <details className="share-links" open={demoHostId ? true : undefined}>
+    <summary>{demoHostId ? 'Share demo links' : 'Share rider and projector links'}</summary>
+    {links.map(({ url, title }) =>
+      <label key={title}>{title}<span className="copy-field">
+        <input readOnly value={url} onFocus={event => event.target.select()} />
+        <button type="button" className="secondary" aria-label={'Copy ' + title.toLowerCase()} onClick={event => copy(event, url, title)}>Copy</button>
       </span></label>)}
     {copied && <p className="muted" role="status">{copied}</p>}
   </details>
@@ -525,7 +561,7 @@ function HostRoom({ code }: { code: string }) {
           <div className="panel-title"><h3>Live riders</h3><span className="count-pill">{riderCount} / {room.riderLimit ?? 9} riders</span></div>
           {room.mode === 'motion' && <p className="muted">{trackingCount} with live cadence · Riders can enable phone motion before or during class.</p>}
           <RiderList room={room} />
-          <ShareLinks code={code} />
+          <ShareLinks code={code} demoHostId={room.mode === 'demo' ? hostId : undefined} />
         </section>}
         {!showRace && room.race?.status === 'finished' && <details className="panel race-history">
           <summary>Last race · {raceResult(room.race)}</summary>
@@ -792,7 +828,7 @@ function Notice({ message, loading = false, joinCode, actionView, actionLabel }:
 }
 
 export default function App() {
-  const [{ view, code }, setRoute] = useState(getRoute)
+  const [{ view, code, demoKey }, setRoute] = useState(getRoute)
   useEffect(() => {
     function update() { setRoute(getRoute()) }
     window.addEventListener('hashchange', update)
@@ -801,6 +837,7 @@ export default function App() {
 
   if (view === 'home') return <Home />
   if (view === 'create') return <CreateRoom />
+  if (view === 'demo') return <DemoRoom key={code} code={code} demoKey={demoKey} />
   if (view === 'join') return <JoinRoom key={code} initialCode={code} />
   if (!code) return <Notice message="This screen needs a class code." />
   if (view === 'host') return <HostRoom key={code} code={code} />
