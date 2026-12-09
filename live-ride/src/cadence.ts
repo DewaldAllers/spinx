@@ -5,24 +5,26 @@ type Sample = { time: number; axes: (number | null)[] }
 type MotionApi = typeof DeviceMotionEvent & { requestPermission?: () => Promise<string> }
 type CadenceReading = { rpm: number | null; signal: MotionState }
 type CadenceTracker = CadenceReading & { pendingJump: number; lastTrackedAt?: number }
+type CadenceCandidate = { rpm: number; weak: boolean; score: number }
 
-const windowsMs = [2650, 3650, 4900, 5700]
+const windowsMs = [2650, 3650, 4300, 4900, 5700]
 const updateMs = 350
 const stepMs = 20
 const minLag = 20
 const maxLag = 110
 const stillnessMs = 3500
 const cadenceHoldMs = 5000
+const rotationAxis = (axis: number) => axis >= 3 && axis < 6
 
 function rms(values: number[]) {
   return Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length)
 }
 
-function correlation(signal: number[], lag: number) {
+function correlation(signal: number[], lag: number, from = lag) {
   let dot = 0
   let left = 0
   let right = 0
-  for (let i = lag; i < signal.length; i++) {
+  for (let i = from; i < signal.length; i++) {
     const a = signal[i]
     const b = signal[i - lag]
     const weight = 1 + 2 * i / signal.length
@@ -33,11 +35,11 @@ function correlation(signal: number[], lag: number) {
   return left && right ? dot / Math.sqrt(left * right) : 0
 }
 
-function estimateWindow(samples: Sample[]): number {
-  if (samples.length < 45) return 0
+function estimateWindow(samples: Sample[]): CadenceCandidate | undefined {
+  if (samples.length < 24) return
   const first = samples[0].time
   const end = samples[samples.length - 1].time
-  if (end - first < windowsMs[0] - 150) return 0
+  if (end - first < windowsMs[0] - 150) return
 
   // Interpolate at equal time steps so dropped events do not shift cadence.
   const axes: (number | null)[][] = Array.from({ length: samples[0].axes.length }, () => [])
@@ -46,7 +48,7 @@ function estimateWindow(samples: Sample[]): number {
     while (samples[index + 1].time < time) index++
     const before = samples[index]
     const after = samples[index + 1]
-    if (after.time - before.time > 145) return 0
+    if (after.time - before.time > 145) return
     const fraction = (time - before.time) / (after.time - before.time)
     axes.forEach((values, axis) => {
       const start = before.axes[axis]
@@ -55,55 +57,64 @@ function estimateWindow(samples: Sample[]): number {
     })
   }
 
-  const channels = axes.flatMap((values, axis) => {
-    if (values.some(value => value === null)) return []
-    const samples = values as number[]
-    const changes = samples.slice(1).map((value, index) => value - samples[index])
-    const motionFloor = axis < 3 ? 0.003 : 0.035
-    if (rms(changes.slice(-28)) < Math.max(motionFloor, rms(changes) * .2)) return []
+  let best: CadenceCandidate | undefined
+  for (const [axis, values] of axes.entries()) {
+    if (!values.every(value => value !== null)) continue
+    const rotating = rotationAxis(axis)
+    // Smooth fast sensor jitter before looking for the pedal rhythm.
+    const smoothed = values.slice(2, -2).map((value, i) =>
+      (values[i] + 2 * values[i + 1] + 3 * value + 2 * values[i + 3] + values[i + 4]) / 9)
+    const changes = smoothed.slice(1).map((value, i) => value - smoothed[i])
+    if (rms(changes.slice(-27)) < Math.max(rotating ? .0018 : .00025, rms(changes) * .23)) continue
 
-    // Remove the gravity baseline and slow tilt, retaining the latest samples.
-    const radius = 15
+    // Remove the gravity baseline and slow tilt without discarding small periodic motion.
+    const radius = 18
     const count = radius * 2 + 1
-    let sum = samples.slice(0, count).reduce((total, value) => total + value, 0)
-    const signal = []
-    for (let i = radius; i < samples.length - radius; i++) {
-      signal.push(samples[i] - sum / count)
-      sum += (samples[i + radius + 1] ?? 0) - samples[i - radius]
+    let sum = smoothed.slice(0, count).reduce((total, value) => total + value, 0)
+    const signal: number[] = []
+    for (let i = radius; i < smoothed.length - radius; i++) {
+      signal.push(smoothed[i] - sum / count)
+      sum += (smoothed[i + radius + 1] ?? 0) - smoothed[i - radius]
     }
-    const floor = axis < 3 ? 0.028 : 0.32
+    const floor = rotating ? .018 : .0017
     const energy = rms(signal)
-    if (energy < floor || rms(signal.slice(-48)) < Math.max(floor, energy * 0.2)) return []
-    return [{ signal, weight: Math.min(4, energy / floor) }]
-  })
+    const weak = energy < (rotating ? .32 : .028)
+    if (energy < floor || rms(signal.slice(-48)) < Math.max(floor, energy * .24)) continue
+    if (weak && energy < rms(smoothed.map((value, i) => values[i + 2] - value)) * 1.35) continue
 
-  if (!channels.length) return 0
-  const weight = channels.reduce((sum, channel) => sum + channel.weight, 0)
-  const longestLag = Math.min(maxLag, Math.floor(channels[0].signal.length / 2.25))
-  const scores = Array.from({ length: longestLag + 2 }, (_, lag) => {
-    if (lag < minLag - 1) return 0
-    return channels.reduce((sum, channel) => sum + channel.weight * correlation(channel.signal, lag), 0) / weight
-  })
-  const threshold = Math.max(0.61, Math.max(...scores) * 0.9)
-  for (let lag = minLag; lag <= longestLag; lag++) {
-    const [left, peak, right] = scores.slice(lag - 1, lag + 2)
-    if (peak < threshold || peak < left || peak <= right) continue
-    const fractionalLag = lag + 0.5 * (left - right) / (left - 2 * peak + right)
-    return Math.round(60_000 / (stepMs * fractionalLag))
+    const longestLag = Math.min(maxLag, Math.floor(signal.length / 2.25))
+    const scores = Array.from({ length: longestLag + 2 }, (_, lag) => {
+      if (lag < minLag - 1) return 0
+      const recent = Math.max(lag, signal.length - Math.max(42, lag))
+      return Math.min(correlation(signal, lag), correlation(signal, lag, recent) + .07)
+    })
+    const threshold = Math.max(weak ? .78 : .64, Math.max(...scores) * .9)
+    for (let lag = minLag; lag <= longestLag; lag++) {
+      const [left, peak, right] = scores.slice(lag - 1, lag + 2)
+      if (peak < threshold || peak < left || peak <= right) continue
+      const fractionalLag = lag + .5 * (left - right) / (left - 2 * peak + right)
+      const rpm = Math.round(60_000 / (stepMs * fractionalLag))
+      const score = peak + (weak ? 0 : .07)
+      if (!best || score > best.score) best = { rpm, weak, score }
+      break
+    }
   }
-  return 0
+  return best
 }
 
-export function estimateCadence(samples: Sample[]): number {
+function cadenceCandidate(samples: Sample[]) {
   const last = samples.at(-1)
-  if (!last) return 0
+  if (!last) return
   // Use the shortest credible estimate. Lower cadence needs longer to repeat.
   for (const window of windowsMs) {
     const recent = samples.filter(sample => sample.time >= last.time - window)
-    const rpm = estimateWindow(recent)
-    if (rpm) return rpm
+    const candidate = estimateWindow(recent)
+    if (candidate) return candidate
   }
-  return 0
+}
+
+export function estimateCadence(samples: Sample[]): number {
+  return cadenceCandidate(samples)?.rpm ?? 0
 }
 
 function isStill(samples: Sample[]) {
@@ -112,38 +123,47 @@ function isStill(samples: Sample[]) {
   if (end.time - samples[0].time < stillnessMs) return false
   const start = samples.findIndex(sample => sample.time >= end.time - stillnessMs)
   const recent = samples.slice(Math.max(0, start - 1))
-  if (recent.length < 45 || recent.some((sample, i) => i > 0 && sample.time - recent[i - 1].time > 145)) return false
+  if (recent.length < 28 || recent.some((sample, i) => i > 0 && sample.time - recent[i - 1].time > 145)) return false
 
   const axes = end.axes.flatMap((_, index) => {
     const values = recent.map(sample => sample.axes[index])
     if (!values.every(value => value !== null)) return []
-    return [{ values: values.sort((a, b) => a - b), noiseLimit: index < 3 ? .025 : .45 }]
+    const latestValues = values.slice(-Math.floor(values.length / 3))
+    const smoothed = latestValues.slice(1, -1).map((value, i) => (latestValues[i] + value * 2 + latestValues[i + 2]) / 4)
+    return [{ values: values.sort((a, b) => a - b), smoothed: smoothed.sort((a, b) => a - b), rotating: rotationAxis(index) }]
   })
-  return axes.length > 0 && axes.every(({ values, noiseLimit }) => {
+  return axes.length > 0 && axes.every(({ values, smoothed, rotating }) => {
     // Isolated interruptions and a constant sensor offset should not look like pedaling.
     const tail = Math.floor(values.length * .05)
-    return values[values.length - 1 - tail] - values[tail] < noiseLimit
+    const latestTail = Math.max(1, Math.floor(smoothed.length * .1))
+    return values[values.length - 1 - tail] - values[tail] < (rotating ? .45 : .025) &&
+      smoothed[smoothed.length - 1 - latestTail] - smoothed[latestTail] < (rotating ? .12 : .010)
   })
 }
 
 export function updateCadence(samples: Sample[], previous: CadenceTracker): CadenceTracker {
   const time = samples.at(-1)?.time
   if (time === undefined) return { rpm: null, signal: 'waiting', pendingJump: 0 }
-  if (isStill(samples)) return { rpm: 0, signal: 'tracking', pendingJump: 0, lastTrackedAt: time }
-
   const lastTrackedAt = previous.lastTrackedAt ?? -Infinity
   const held = time - lastTrackedAt < cadenceHoldMs ? previous.rpm : null
   const last = held !== null && held > 0 ? held : null
-  const candidate = estimateCadence(samples)
-  if (!candidate) return { rpm: held, signal: 'waiting', pendingJump: 0, lastTrackedAt }
-  const largeJump = last !== null && Math.abs(candidate - last) > 23
-  if (largeJump && Math.abs(candidate - previous.pendingJump) > 12) {
-    return { rpm: last, signal: 'waiting', pendingJump: candidate, lastTrackedAt }
+  const candidate = cadenceCandidate(samples)
+  if (!candidate) {
+    // Movement this weak can also pass the absolute stillness threshold.
+    if ((last === null || time - lastTrackedAt >= stillnessMs) && isStill(samples)) {
+      return { rpm: 0, signal: 'tracking', pendingJump: 0, lastTrackedAt: time }
+    }
+    return { rpm: held, signal: 'waiting', pendingJump: 0, lastTrackedAt }
+  }
+  const { rpm, weak } = candidate
+  const largeJump = last !== null && Math.abs(rpm - last) > 23
+  if ((largeJump || (weak && last === null)) && Math.abs(rpm - previous.pendingJump) > (weak ? 6 : 12)) {
+    return { rpm: held, signal: 'waiting', pendingJump: rpm, lastTrackedAt }
   }
   return {
-    rpm: last === null ? candidate : last * .32 + candidate * .68,
+    rpm: last === null ? rpm : last * .32 + rpm * .68,
     signal: 'tracking',
-    pendingJump: candidate,
+    pendingJump: rpm,
     lastTrackedAt: time,
   }
 }
@@ -203,6 +223,7 @@ export function useMotionCadence() {
     if (!enabled) return
     let samples: Sample[] = []
     let checkingSince = performance.now()
+    let evaluatedAt = -Infinity
     let estimate: CadenceTracker = { rpm: null, signal: 'connecting', pendingJump: 0 }
 
     function sample(event: DeviceMotionEvent) {
@@ -210,10 +231,9 @@ export function useMotionCadence() {
       const linearAcceleration = event.acceleration
       const rotation = event.rotationRate
       const axes = [
-        finite(acceleration?.x) ?? finite(linearAcceleration?.x),
-        finite(acceleration?.y) ?? finite(linearAcceleration?.y),
-        finite(acceleration?.z) ?? finite(linearAcceleration?.z),
+        finite(acceleration?.x), finite(acceleration?.y), finite(acceleration?.z),
         finite(rotation?.alpha), finite(rotation?.beta), finite(rotation?.gamma),
+        finite(linearAcceleration?.x), finite(linearAcceleration?.y), finite(linearAcceleration?.z),
       ]
       if (axes.every(value => value === null)) return
       const time = performance.now()
@@ -223,6 +243,7 @@ export function useMotionCadence() {
 
     function resetWhenVisibilityChanges() {
       samples = []
+      evaluatedAt = -Infinity
       estimate = { rpm: null, signal: 'connecting', pendingJump: 0 }
       checkingSince = performance.now()
       setReading(estimate)
@@ -234,12 +255,15 @@ export function useMotionCadence() {
       if (document.hidden) return
       const now = performance.now()
       samples = samples.filter(sample => now - sample.time <= windowsMs[windowsMs.length - 1])
-      const fresh = now - (samples.at(-1)?.time ?? -Infinity) < 1200
+      const latestSample = samples.at(-1)?.time ?? -Infinity
+      const fresh = now - latestSample < 1200
       if (!fresh) {
         estimate = { rpm: null, signal: now - checkingSince > 3400 ? 'no-data' : 'connecting', pendingJump: 0 }
         setReading(estimate)
         return
       }
+      if (latestSample === evaluatedAt) return
+      evaluatedAt = latestSample
 
       estimate = updateCadence(samples, estimate)
       const next = { rpm: estimate.rpm === null ? null : Math.round(estimate.rpm), signal: estimate.signal }
